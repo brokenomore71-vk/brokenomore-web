@@ -373,7 +373,7 @@ function Detail({
             {[
               { label: 'Feature uses', value: a ? nf.format(a.total_uses) : null },
               { label: 'Features used', value: a ? nf.format(a.features.length) : null },
-              { label: 'Active days', value: a ? `${activeDays} / ${range}` : null },
+              { label: 'Active days', value: a ? `${activeDays} / ${range} (${Math.round((activeDays / range) * 100)}%)` : null },
               { label: 'Last active', value: a ? (lastUsed ? shortDateTime.format(new Date(lastUsed)) : '–') : null },
             ].map((s) => (
               <div key={s.label} className="rounded-2xl bg-[#1C1C20] px-4 py-3">
@@ -392,6 +392,7 @@ function Detail({
                   <th className="pb-2 pr-3 font-normal">Feature</th>
                   <th className="hidden px-3 pb-2 font-normal sm:table-cell">Category</th>
                   <th className="px-3 pb-2 text-right font-normal">Uses</th>
+                  <th className="px-3 pb-2 text-right font-normal">Share</th>
                   <th className="px-3 pb-2 text-right font-normal">Days</th>
                   <th className="hidden pb-2 pl-3 text-right font-normal md:table-cell">Last used</th>
                 </tr>
@@ -400,29 +401,40 @@ function Detail({
                 {!a &&
                   Array.from({ length: 3 }, (_, i) => (
                     <tr key={i}>
-                      <td colSpan={5} className="py-2">
+                      <td colSpan={6} className="py-2">
                         <Skeleton className="h-6 w-full" />
                       </td>
                     </tr>
                   ))}
                 {a && a.features.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-sm text-[#8b8b94]">
+                    <td colSpan={6} className="py-8 text-center text-sm text-[#8b8b94]">
                       No feature use in the last {range} days ({env === 'prod' ? 'production' : 'staging'} data).
                     </td>
                   </tr>
                 )}
-                {a?.features.map((f) => (
-                  <tr key={f.feature}>
-                    <td className="py-2 pr-3 text-[#f4f4f5]" title={f.feature}>
-                      {f.display_name}
-                    </td>
-                    <td className="hidden px-3 py-2 text-[#a1a1aa] sm:table-cell">{f.category || '–'}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{nf.format(f.uses)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-[#a1a1aa]">{f.active_days}</td>
-                    <td className="hidden whitespace-nowrap py-2 pl-3 text-right text-[#a1a1aa] md:table-cell">{dateTime.format(new Date(f.last_used_at))}</td>
-                  </tr>
-                ))}
+                {a?.features.map((f) => {
+                  const pct = a.total_uses > 0 ? Math.round((f.uses / a.total_uses) * 100) : 0;
+                  return (
+                    <tr key={f.feature}>
+                      <td className="py-2 pr-3 text-[#f4f4f5]" title={f.feature}>
+                        {f.display_name}
+                      </td>
+                      <td className="hidden px-3 py-2 text-[#a1a1aa] sm:table-cell">{f.category || '–'}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{nf.format(f.uses)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <div className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-white/[0.06] sm:block">
+                            <div className="h-full rounded-full" style={{ width: `${pct}%`, background: C.violet }} />
+                          </div>
+                          <span className="w-8 text-right text-[#a1a1aa]">{pct}%</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#a1a1aa]">{f.active_days}</td>
+                      <td className="hidden whitespace-nowrap py-2 pl-3 text-right text-[#a1a1aa] md:table-cell">{dateTime.format(new Date(f.last_used_at))}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -4,11 +4,11 @@
 // rebuilt every 3 hours, IST days). See ANALYTICS_LOG_PIPELINE.md Sections 6.1 and 6.3.
 
 import { useEffect, useMemo, useState } from 'react';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { IconArrowDownRight, IconArrowUpRight, IconChartBar, IconClock, IconFlame, IconSnowflake, IconUsers } from '@tabler/icons-react';
 import { adminGet, AdminApiError } from '@/lib/admin/client';
 import { C } from '../dashboard/charts';
-import { Card, CardError, d, dayMonth, duration, fullDate, nf, SectionTitle, Skeleton, type Env, type Range } from './shared';
+import { Card, CardError, d, dayMonth, duration, fullDate, nf, SectionTitle, Skeleton, Toggle, type Env, type Range } from './shared';
 
 type DailyRow = { date: string; dau: number; sessions: number; logged_in_users: number; anonymous_installs: number };
 type Overview = {
@@ -48,11 +48,13 @@ function Stat({
   label,
   value,
   sub,
+  pct,
 }: {
   icon: typeof IconUsers;
   label: string;
   value: string | null;
   sub: string;
+  pct?: number | null;
 }) {
   return (
     <Card className="!p-5">
@@ -65,6 +67,11 @@ function Stat({
       ) : (
         <p className="mt-2 text-[30px] font-bold leading-none tracking-tight tabular-nums">{value}</p>
       )}
+      {pct != null && (
+        <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+          <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, pct))}%`, background: C.violet }} />
+        </div>
+      )}
       <p className="mt-2 text-xs text-[#7b7b84]">{sub}</p>
     </Card>
   );
@@ -75,20 +82,21 @@ function Stat({
 function DauTip({ active, payload }: { active?: boolean; payload?: { payload: DailyRow }[] }) {
   if (!active || !payload?.length) return null;
   const p = payload[0].payload;
+  const signedPct = p.dau > 0 ? Math.round((p.logged_in_users / p.dau) * 100) : 0;
   return (
     <div className="rounded-lg border border-white/10 bg-[#141417] px-3 py-2 text-xs shadow-xl">
       <p className="text-[#8b8b94]">{fullDate.format(d(p.date))}</p>
       <p className="mt-0.5 font-semibold text-white">
-        {nf.format(p.dau)} active {p.dau === 1 ? 'user' : 'users'}
+        {nf.format(p.dau)} active {p.dau === 1 ? 'user' : 'users'} · {nf.format(p.sessions)} {p.sessions === 1 ? 'session' : 'sessions'}
       </p>
       <p className="mt-0.5 text-[#a1a1aa]">
-        {nf.format(p.logged_in_users)} signed in · {nf.format(p.sessions)} {p.sessions === 1 ? 'session' : 'sessions'}
+        {nf.format(p.logged_in_users)} signed in ({signedPct}%) · {nf.format(p.anonymous_installs)} guest
       </p>
     </div>
   );
 }
 
-function DauChart({ data, range }: { data: DailyRow[]; range: Range }) {
+function DauChart({ data, range, mode }: { data: DailyRow[]; range: Range; mode: 'users' | 'sessions' }) {
   const axis = { tickLine: false, axisLine: false, tick: { fill: C.axis, fontSize: 11 } } as const;
   return (
     <ResponsiveContainer width="100%" height="100%">
@@ -97,6 +105,10 @@ function DauChart({ data, range }: { data: DailyRow[]; range: Range }) {
           <linearGradient id="dauFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={C.violet} stopOpacity={0.35} />
             <stop offset="100%" stopColor={C.violet} stopOpacity={0} />
+          </linearGradient>
+          <linearGradient id="guestFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={C.orange} stopOpacity={0.32} />
+            <stop offset="100%" stopColor={C.orange} stopOpacity={0} />
           </linearGradient>
         </defs>
         <CartesianGrid vertical={false} stroke={C.grid} strokeDasharray="4 4" />
@@ -108,14 +120,37 @@ function DauChart({ data, range }: { data: DailyRow[]; range: Range }) {
         />
         <YAxis {...axis} allowDecimals={false} width={44} />
         <Tooltip cursor={{ stroke: 'rgba(255,255,255,0.25)' }} content={<DauTip />} />
-        <Area
-          type="monotone"
-          dataKey="dau"
-          stroke={C.violet}
-          strokeWidth={2}
-          fill="url(#dauFill)"
-          activeDot={{ r: 5, fill: C.orange, stroke: '#26262B', strokeWidth: 2 }}
-        />
+        {mode === 'users' ? (
+          <>
+            <Area
+              type="monotone"
+              dataKey="logged_in_users"
+              stackId="1"
+              stroke={C.violet}
+              strokeWidth={2}
+              fill="url(#dauFill)"
+              activeDot={{ r: 4, fill: C.violet, stroke: '#26262B', strokeWidth: 2 }}
+            />
+            <Area
+              type="monotone"
+              dataKey="anonymous_installs"
+              stackId="1"
+              stroke={C.orange}
+              strokeWidth={2}
+              fill="url(#guestFill)"
+              activeDot={{ r: 4, fill: C.orange, stroke: '#26262B', strokeWidth: 2 }}
+            />
+          </>
+        ) : (
+          <Area
+            type="monotone"
+            dataKey="sessions"
+            stroke={C.violet}
+            strokeWidth={2}
+            fill="url(#dauFill)"
+            activeDot={{ r: 5, fill: C.orange, stroke: '#26262B', strokeWidth: 2 }}
+          />
+        )}
       </AreaChart>
     </ResponsiveContainer>
   );
@@ -215,39 +250,116 @@ function Change({ f }: { f: Feature }) {
   );
 }
 
+const CAT_COLORS = [C.violet, C.orange, '#86efac', '#60a5fa', '#f472b6', C.older];
+
+type CatSlice = { name: string; uses: number; pct: number; color: string };
+
+function CatTip({ active, payload }: { active?: boolean; payload?: { payload: CatSlice }[] }) {
+  if (!active || !payload?.length) return null;
+  const c = payload[0].payload;
+  return (
+    <div className="rounded-lg border border-white/10 bg-[#141417] px-3 py-2 text-xs shadow-xl">
+      <p className="font-medium text-white">{c.name}</p>
+      <p className="mt-0.5 tabular-nums text-[#a1a1aa]">
+        {nf.format(c.uses)} uses ({c.pct}%)
+      </p>
+    </div>
+  );
+}
+
+function CategoryBreakdown({ features }: { features: Feature[] }) {
+  const used = features.filter((f) => f.uses > 0);
+  const totalUses = used.reduce((sum, f) => sum + f.uses, 0);
+  if (!totalUses) return <p className="py-10 text-center text-sm text-[#8b8b94]">No feature use in this period.</p>;
+
+  const byCat = new Map<string, number>();
+  for (const f of used) {
+    const key = f.category || 'Other';
+    byCat.set(key, (byCat.get(key) ?? 0) + f.uses);
+  }
+  const sorted = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
+  const top = sorted.slice(0, 5);
+  const restUses = sorted.slice(5).reduce((s, [, v]) => s + v, 0);
+  if (restUses > 0) top.push(['Other', restUses]);
+
+  const slices: CatSlice[] = top.map(([name, uses], idx) => ({
+    name,
+    uses,
+    pct: Math.round((uses / totalUses) * 100),
+    color: CAT_COLORS[idx % CAT_COLORS.length],
+  }));
+
+  return (
+    <div className="mt-4 space-y-4">
+      <div className="h-[170px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={slices} dataKey="uses" nameKey="name" innerRadius={48} outerRadius={72} paddingAngle={2} stroke="none">
+              {slices.map((s) => (
+                <Cell key={s.name} fill={s.color} />
+              ))}
+            </Pie>
+            <Tooltip content={<CatTip />} />
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+      <ul className="space-y-2 text-[13px]">
+        {slices.map((s) => (
+          <li key={s.name} className="flex items-center gap-2.5">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
+            <span className="min-w-0 flex-1 truncate text-[#f4f4f5]">{s.name}</span>
+            <span className="tabular-nums text-[#a1a1aa]">{nf.format(s.uses)}</span>
+            <span className="w-10 text-right font-medium tabular-nums text-[#e4e4e7]">{s.pct}%</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Leaderboard({ features }: { features: Feature[] }) {
   const [all, setAll] = useState(false);
   const used = features.filter((f) => f.uses > 0);
   const top = all ? used : used.slice(0, TOP);
   const max = Math.max(1, ...used.map((f) => f.uses));
+  const totalUses = Math.max(
+    1,
+    used.reduce((sum, f) => sum + f.uses, 0),
+  );
 
   if (!used.length) return <p className="py-10 text-center text-sm text-[#8b8b94]">No feature use in this period.</p>;
 
   return (
     <>
       <ol className="mt-4 space-y-3.5">
-        {top.map((f, i) => (
-          <li key={f.feature}>
-            <div className="flex items-baseline gap-2 text-[13px]">
-              <span className="w-4 shrink-0 text-right text-[11px] tabular-nums text-[#7b7b84]">{i + 1}</span>
-              <span className="min-w-0 flex-1 truncate text-[#f4f4f5]" title={f.feature}>
-                {f.display_name}
-              </span>
-              <span className="tabular-nums text-[#e4e4e7]">{nf.format(f.uses)}</span>
-              <span className="w-12 text-right">
-                <Change f={f} />
-              </span>
-            </div>
-            <div className="ml-6 mt-1.5 flex items-center gap-2">
-              <div className="h-1.5 flex-1 rounded-full bg-white/[0.04]">
-                <div className="h-full rounded-full" style={{ width: `${(f.uses / max) * 100}%`, background: C.violet }} />
+        {top.map((f, i) => {
+          const sharePct = Math.round((f.uses / totalUses) * 100);
+          return (
+            <li key={f.feature}>
+              <div className="flex items-baseline gap-2 text-[13px]">
+                <span className="w-4 shrink-0 text-right text-[11px] tabular-nums text-[#7b7b84]">{i + 1}</span>
+                <span className="min-w-0 flex-1 truncate text-[#f4f4f5]" title={f.feature}>
+                  {f.display_name}
+                </span>
+                <span className="tabular-nums text-[#e4e4e7]">{nf.format(f.uses)}</span>
+                <span className="w-9 text-right text-[11px] tabular-nums text-[#8b8b94]" title="Share of all feature uses">
+                  {sharePct}%
+                </span>
+                <span className="w-12 text-right">
+                  <Change f={f} />
+                </span>
               </div>
-              <span className="w-12 text-right text-[11px] tabular-nums text-[#7b7b84]" title="Distinct signed-in users">
-                {nf.format(f.unique_users)} {f.unique_users === 1 ? 'user' : 'users'}
-              </span>
-            </div>
-          </li>
-        ))}
+              <div className="ml-6 mt-1.5 flex items-center gap-2">
+                <div className="h-1.5 flex-1 rounded-full bg-white/[0.04]">
+                  <div className="h-full rounded-full" style={{ width: `${(f.uses / max) * 100}%`, background: C.violet }} />
+                </div>
+                <span className="w-14 text-right text-[11px] tabular-nums text-[#7b7b84]" title="Distinct signed-in users">
+                  {nf.format(f.unique_users)} {f.unique_users === 1 ? 'user' : 'users'}
+                </span>
+              </div>
+            </li>
+          );
+        })}
       </ol>
       {used.length > TOP && (
         <button onClick={() => setAll((v) => !v)} className="mt-4 text-xs font-medium text-[#a9a2ff] hover:text-[#c9c4ff]">
@@ -272,6 +384,8 @@ export default function AppUsage({
   onAuthError: () => void;
 }) {
   const [cold, setCold] = useState(false);
+  const [dauMode, setDauMode] = useState<'users' | 'sessions'>('users');
+  const [featView, setFeatView] = useState<'features' | 'categories'>('features');
 
   const [overview, setOverview] = useState<Slot<Overview>>(empty);
   const [heatmap, setHeatmap] = useState<Slot<Heatmap>>(empty);
@@ -318,6 +432,49 @@ export default function AppUsage({
     return o.daily.reduce((best, r) => (r.dau > best.dau ? r : best), o.daily[0]);
   }, [o]);
 
+  const authSplit = useMemo(() => {
+    if (!o?.daily.length) return null;
+    const signed = o.daily.reduce((s, r) => s + r.logged_in_users, 0);
+    const guest = o.daily.reduce((s, r) => s + r.anonymous_installs, 0);
+    const total = signed + guest;
+    if (!total) return null;
+    return { signedPct: Math.round((signed / total) * 100), guestPct: Math.round((guest / total) * 100) };
+  }, [o]);
+
+  const peakWindow = useMemo(() => {
+    const h = heatmap.data;
+    if (!h) return null;
+    let bestDay = 0;
+    let bestHour = 0;
+    let bestVal = 0;
+    let total = 0;
+    h.sessions.forEach((row, dIdx) =>
+      row.forEach((val, hr) => {
+        total += val;
+        if (val > bestVal) {
+          bestVal = val;
+          bestDay = dIdx;
+          bestHour = hr;
+        }
+      }),
+    );
+    if (!total || !bestVal) return null;
+    return {
+      day: h.weekdays[bestDay],
+      hour: hourLabel(bestHour),
+      nextHour: hourLabel((bestHour + 1) % 24),
+      pct: Math.round((bestVal / total) * 100),
+    };
+  }, [heatmap.data]);
+
+  const adoption = useMemo(() => {
+    if (cold || !features.data || !unused.data) return null;
+    const usedCount = features.data.filter((f) => f.uses > 0).length;
+    const total = usedCount + unused.data.length;
+    if (!total) return null;
+    return { used: usedCount, total, pct: Math.round((usedCount / total) * 100) };
+  }, [cold, features.data, unused.data]);
+
   return (
     <section aria-labelledby="app-usage">
       <SectionTitle id="app-usage" title="App usage" sub="From app events · updated every 3 hours · India time" />
@@ -343,6 +500,7 @@ export default function AppUsage({
               icon={IconFlame}
               label="Stickiness"
               value={o ? (o.stickiness === null ? '–' : `${o.stickiness}%`) : null}
+              pct={o?.stickiness}
               sub="Avg daily ÷ monthly active"
             />
             <Stat
@@ -356,24 +514,59 @@ export default function AppUsage({
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
             {/* DAU over time */}
             <Card className="flex min-h-[300px] flex-col xl:col-span-2">
-              <h3 className="text-lg font-semibold">Daily active users</h3>
-              <p className="mt-0.5 text-xs text-[#8b8b94]">
-                {o ? (
-                  <>
-                    <span className="font-medium tabular-nums text-[#e4e4e7]">{nf.format(o.sessions)}</span> sessions in {range} days
-                    {peak && peak.dau > 0 && (
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-semibold">Daily active users</h3>
+                  <p className="mt-0.5 text-xs text-[#8b8b94]">
+                    {o ? (
                       <>
-                        {' '}
-                        · peak <span className="font-medium tabular-nums text-[#e4e4e7]">{nf.format(peak.dau)}</span> on {dayMonth.format(d(peak.date))}
+                        <span className="font-medium tabular-nums text-[#e4e4e7]">{nf.format(o.sessions)}</span> sessions in {range} days
+                        {peak && peak.dau > 0 && (
+                          <>
+                            {' '}
+                            · peak <span className="font-medium tabular-nums text-[#e4e4e7]">{nf.format(peak.dau)}</span> on {dayMonth.format(d(peak.date))}
+                          </>
+                        )}
+                        {authSplit && (
+                          <>
+                            {' '}
+                            · <span className="text-[#e4e4e7]">{authSplit.signedPct}%</span> signed in ·{' '}
+                            <span className="text-[#e4e4e7]">{authSplit.guestPct}%</span> guest
+                          </>
+                        )}
                       </>
+                    ) : (
+                      'Loading…'
                     )}
-                  </>
-                ) : (
-                  'Loading…'
-                )}
-              </p>
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  {dauMode === 'users' && (
+                    <div className="hidden items-center gap-3 text-[11px] text-[#a1a1aa] sm:flex">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full" style={{ background: C.violet }} />
+                        Signed in
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full" style={{ background: C.orange }} />
+                        Guest
+                      </span>
+                    </div>
+                  )}
+                  <Toggle
+                    label="Chart metric"
+                    value={dauMode}
+                    onChange={setDauMode}
+                    className="bg-[#1C1C20]"
+                    options={[
+                      { value: 'users', label: 'Users' },
+                      { value: 'sessions', label: 'Sessions' },
+                    ]}
+                  />
+                </div>
+              </div>
               <div className="mt-4 min-h-[200px] flex-1">
-                {overview.error ? <CardError text={overview.error} /> : o ? <DauChart data={o.daily} range={range} /> : <Skeleton className="h-full w-full" />}
+                {overview.error ? <CardError text={overview.error} /> : o ? <DauChart data={o.daily} range={range} mode={dauMode} /> : <Skeleton className="h-full w-full" />}
               </div>
             </Card>
 
@@ -402,6 +595,19 @@ export default function AppUsage({
                   ))}
                 </div>
               </div>
+              {adoption && (
+                <div className="mt-4">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#8b8b94]">
+                      Feature adoption ({adoption.used} of {adoption.total} used)
+                    </span>
+                    <span className="font-medium tabular-nums text-[#e4e4e7]">{adoption.pct}%</span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <div className="h-full rounded-full" style={{ width: `${adoption.pct}%`, background: C.violet }} />
+                  </div>
+                </div>
+              )}
               <div className="mt-4 max-h-[260px] flex-1 overflow-y-auto">
                 {unused.error ? (
                   <CardError text={unused.error} />
@@ -432,7 +638,15 @@ export default function AppUsage({
             {/* Peak usage heatmap */}
             <Card className="xl:col-span-2">
               <h3 className="text-lg font-semibold">When people use the app</h3>
-              <p className="mt-0.5 text-xs text-[#8b8b94]">Sessions by weekday and hour, last {range} days</p>
+              <p className="mt-0.5 text-xs text-[#8b8b94]">
+                Sessions by weekday and hour, last {range} days
+                {peakWindow && (
+                  <>
+                    {' '}
+                    · peak <span className="font-medium text-[#e4e4e7]">{peakWindow.day} {peakWindow.hour}–{peakWindow.nextHour}</span> ({peakWindow.pct}% of sessions)
+                  </>
+                )}
+              </p>
               <div className="mt-5">
                 {heatmap.error ? <CardError text={heatmap.error} /> : heatmap.data ? <HeatmapGrid data={heatmap.data} /> : <Skeleton className="h-[230px] w-full" />}
               </div>
@@ -440,15 +654,31 @@ export default function AppUsage({
 
             {/* Feature leaderboard */}
             <Card>
-              <h3 className="flex items-center gap-2 text-lg font-semibold">
-                <IconChartBar size={18} stroke={1.7} className="text-[#a1a1aa]" />
-                Top features
-              </h3>
-              <p className="mt-0.5 text-xs text-[#8b8b94]">Uses in {range} days · change vs the {range} days before</p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="flex items-center gap-2 text-lg font-semibold">
+                    <IconChartBar size={18} stroke={1.7} className="text-[#a1a1aa]" />
+                    Top features
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#8b8b94]">
+                    {featView === 'features' ? `Uses & share in ${range} days · vs prior ${range}d` : `Share by category in ${range} days`}
+                  </p>
+                </div>
+                <Toggle
+                  label="Feature view"
+                  value={featView}
+                  onChange={setFeatView}
+                  className="bg-[#1C1C20]"
+                  options={[
+                    { value: 'features', label: 'Features' },
+                    { value: 'categories', label: 'Categories' },
+                  ]}
+                />
+              </div>
               {features.error ? (
                 <CardError text={features.error} />
               ) : features.data ? (
-                <Leaderboard features={features.data} />
+                featView === 'features' ? <Leaderboard features={features.data} /> : <CategoryBreakdown features={features.data} />
               ) : (
                 <div className="mt-4 space-y-3">
                   {Array.from({ length: 6 }, (_, i) => (
