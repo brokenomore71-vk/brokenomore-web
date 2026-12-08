@@ -8,6 +8,7 @@ import {
   getFeatures,
   getUnusedFeatures,
   getUserActivity,
+  getActiveUsers,
 } from '../src/analytics.js';
 
 const env = process.argv[2] || 'staging';
@@ -31,5 +32,8 @@ console.log(`unused features: ${unused.features.length}`, unused.features.slice(
 // A random UUID: expect 0 uses, proves the per-user query runs.
 const user = await getUserActivity(env, days, crypto.randomUUID());
 console.log('user activity (random id): total_uses =', user.total_uses);
+
+const active = await getActiveUsers(env, days, 5);
+console.log('active users (top 5 ids, no profiles):', active.users.map((u) => [u.user_id, u.uses]));
 
 console.log('OK');

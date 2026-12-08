@@ -1,6 +1,6 @@
 # Application Analytics & Log Pipeline Plan (`AppLogger` → Ingest Service → BigQuery → Admin Dashboard)
 
-> **Copy note:** the master copy of this file lives in the app repo (`broke_no_more`, branch `staging_phase2_2.0.3`). This copy in `brokenomore-web` was synced on 2026-12-08 after Step 9 part 1 (code). Relative links (`analytics/…`, `lib/…`, `analytics_ingest/…`) point into the app repo; `admin-api/…` paths are in this repo. Edit the master and copy it here, not the other way round.
+> **Copy note:** the master copy of this file lives in the app repo (`broke_no_more`, branch `staging_phase2_2.0.3`). This copy in `brokenomore-web` was synced on 2026-12-08 after Step 9 parts 1 + 2 (code). Relative links (`analytics/…`, `lib/…`, `analytics_ingest/…`) point into the app repo; `admin-api/…` paths are in this repo. Edit the master and copy it here, not the other way round.
 
 This document defines the end-to-end architecture, event contract, ingestion pipeline, BigQuery schema, and dashboard analytics for tracking live application usage across the **Flutter mobile app**, a dedicated **analytics ingest service on GCP**, **admin-api**, and the **Next.js Admin Dashboard**.
 
@@ -17,7 +17,7 @@ This section is the living status of the rollout. **Update it at the end of ever
 ### ⏩ RESUME HERE (status 2026-12-08)
 - **Steps 1–7 complete, committed, and pushed on `staging_phase2_2.0.3`** (latest `da625699`; staging deployed). `05_create_rollups_staging.sql` and `06_rollup_3day_staging.sql` are run and scheduled (`analytics_staging_rollup_3h`, `asia-south1`).
 - **Step 8 done 2026-12-08:** admin-api on Cloud Run (`https://admin-api-448142641323.asia-south1.run.app`, runs as `admin-api-analytics`, no key; org policy blocks SA keys). Render deleted. Vercel build now uses the Cloud Run URL (verified in the live JS). Auto-deploy: Cloud Build trigger `admin-api-main` (global) on push to `brokenomore-web` `main` touching `admin-api/**`. Committed + pushed: `brokenomore-web` `67f6662`, this repo `937e54c3`. First auto-deploy confirmed (checklist O). **Next: Step 9** (admin dashboard analytics UI + User Activity Explorer audit table).
-- **Step 9 part 1 code written 2026-12-08 (not committed yet):** "App usage" section on `/admin/dashboard` in `brokenomore-web` (`app/admin/dashboard/analytics.tsx`): engagement cards, DAU chart, heatmap, feature leaderboard, unused/cold features; `env` toggle defaults to **staging**. Lint + typecheck clean; layout checked with mock data only (localhost can't call admin-api: CORS allows brokenomore.in only). **Next:** commit + push `brokenomore-web` `main` (Vercel deploys) → run the Step 9 part 1 checklist on the live `/admin/dashboard` → then **part 2** (User Activity Explorer + audit table).
+- **Step 9 parts 1 + 2 code written 2026-12-08.** Part 1 (cards + charts) was pushed to the dashboard (`brokenomore-web` `b2dfa59`), then **moved to its own page `/admin/analytics` ("Advanced analytics" in the sidebar)** at the user's request; part 2 (User Activity Explorer + Supabase audit table) is on that page too. Lint, typecheck and `next build` pass; UI checked with mock data only. **Next:** user runs the Step 9 checklist (A: create `admin_audit_log` in prod Supabase **before** pushing; B: push `brokenomore-web` `main`, which deploys both Vercel and admin-api; C–I: live checks). Then Step 10.
 - **How testing works:** the user runs the module's steps on a staging build (`flutter run --dart-define-from-file=env/staging.json`), presses Home to flush, runs the module's BigQuery query (location asia-south1) and pastes the result. Check the expected rows from the module's Events table, one session, `has_user = true`, and no personal data. Then tick the module in the test plan and give the next module's steps and query (T6 filter is in the test plan table).
 - **Open points:**
   1. T2: auto-pay showed `autopay_on`/`autopay_off` twice within 2 s. Ask the user whether they toggled 4 times; if not, check for a double fire in `bill_detail.dart` `_toggleAutoPay`.
@@ -41,6 +41,8 @@ This section is the living status of the rollout. **Update it at the end of ever
 | 2026-12-05 | **Rollups run every 3 hours** (≈ 0.5 TB/month scanned, inside the 1 TiB free tier). Dashboard can lag by up to 3 h. |
 | 2026-12-05 | **BigQuery has never been set up** in the GCP project → Step 2 starts from zero (APIs, budget, datasets). |
 | 2026-12-05 | Code lives in this repo: `analytics/` (registry, SQL) and `analytics_ingest/` (service + Cloud Shell deploy script). |
+| 2026-12-08 | **Analytics UI lives on its own page `/admin/analytics` ("Advanced analytics")**, not on `/admin/dashboard` (user's call after part 1 was first put on the dashboard). All admin pages now share one sidebar (`components/admin/AdminSidebar.tsx`). |
+| 2026-12-08 | **Audit log = Supabase table `public.admin_audit_log` in the prod project** admin-api already uses (service role; RLS on, no policies, append-only trigger). Not BigQuery: admin-api only has read access there, and the log is admin data, not app events. **Fail closed:** if the audit row can't be written, the Explorer returns no data (`503`). Listing the most active users is audited too, and loads only on click. |
 | 2026-12-08 | **`admin-api` moves from Render to Cloud Run** (`admin-api`, `asia-south1`, runs as `admin-api-analytics`). Reason: org policy `iam.disableServiceAccountKeyCreation` blocks SA keys; on Cloud Run BigQuery uses the runtime identity, so no key exists. Supabase service-role key → Secret Manager. Also removes Render free-plan cold starts. |
 
 ### Steps
@@ -54,7 +56,7 @@ This section is the living status of the rollout. **Update it at the end of ever
 | 6 | Instrument feature modules **one per sub-step** (route names + `track()` calls + that module's `print()` cleanup). Verify Razorpay / Digio round-trip = one session | App | ✅ Done 2026-12-07 — all modules (6a–6i) & device tests (T1–T11) passed; ready to commit |
 | 7 | Rollup tables + scheduled queries (every 3 h, dedupe, IST, 3-day rebuild) | SQL + Console | ✅ Done 2026-12-08 (`analytics_staging`, 3-h schedule active) |
 | 8 | `admin-api` read-only SA + `/admin/analytics/*` endpoints (admin-api → Cloud Run) | Other repo + Cloud Shell | ✅ Done 2026-12-08 (Cloud Run live, 5 endpoints 200 on staging, Render deleted, auto-deploy on push to `main`) |
-| 9 | Admin dashboard sections + User Activity Explorer audit log | Other repo | 🟡 Part 1 (cards + charts) written 2026-12-08, awaiting live check; part 2 (Explorer + audit table) next |
+| 9 | Admin dashboard sections + User Activity Explorer audit log | Other repo | 🟡 Parts 1 + 2 written 2026-12-08 on `/admin/analytics`; awaiting audit table + deploy + live check |
 | 10 | Privacy: account-deletion purge job, Privacy Policy, Play Data Safety / iOS privacy | Backend + stores | ⬜ |
 | 11 | Prod cutover: `analytics` dataset, prod `analytics-ingest`, Kong `/ingest/*` route, alerts | Console + Cloud Shell | ⬜ |
 
@@ -849,34 +851,54 @@ Endpoint details (beyond Section 6.1):
 - [x] **O. First run** (2026-12-08: trigger build green, revision `admin-api-00002` serving, `/admin` loads) — commit + push `brokenomore-web` to `main` (it changes `admin-api/**`, so the trigger fires) → Cloud Build → *History* shows the build green → Cloud Run → `admin-api` → *Revisions* shows `admin-api-00002-…` → `bash admin-api/deploy.sh test` passes again.
 
 ### Step 9 — Admin dashboard analytics UI (website repo)
-Done in two parts, one at a time: **part 1** = analytics cards and charts (Section 6.3 items 1–4); **part 2** = User Activity Explorer + audit table (item 5).
+Done in two parts: **part 1** = analytics cards and charts (Section 6.3 items 1–4); **part 2** = User Activity Explorer + audit table (item 5). Both live on **`/admin/analytics`** ("Advanced analytics" in the sidebar). Part 1 was first pushed onto `/admin/dashboard` (`brokenomore-web` `b2dfa59`), then moved off it the same day.
 
-#### Part 1 — cards and charts (code written 2026-12-08)
-No admin-api change: the page only calls the 4 aggregate endpoints from Step 8.
+**Page layout** (`brokenomore-web`):
 
-| File (`brokenomore-web`) | What it does |
+| File | What it does |
 | :-- | :-- |
-| `app/admin/dashboard/analytics.tsx` (new) | "App usage" section. Controls in one row: **Staging / Production** (default **staging**, sent as `env=`; the API itself still defaults to prod) and **7 / 30 / 90 days** (`days=`). Calls `overview`, `heatmap`, `features`, `features/unused` in parallel; each card shows its own error; if all four fail with the same message (e.g. prod dataset missing until Step 11 → `503`) one banner with *Try again* replaces the cards. `401`/`403` signs the admin out (same as the rest of the page). |
-| `app/admin/dashboard/page.tsx` | Renders the section under the existing sign-up cards; the top *Refresh* button also reloads it. |
+| `app/admin/analytics/page.tsx` | Admin guard (same as the dashboard), shared sidebar, one control row for the whole page: **Staging / Production** (default **staging**, sent as `env=`; the API itself defaults to prod), **7 / 30 / 90 days** (`days=`), Refresh. Renders the two sections below. |
+| `app/admin/analytics/usage.tsx` | Part 1, "App usage" section. |
+| `app/admin/analytics/explorer.tsx` | Part 2, "User Activity Explorer" + "Access log". |
+| `app/admin/analytics/shared.tsx` | Card, toggle, formatters shared by both. |
+| `components/admin/AdminSidebar.tsx` | One sidebar for `/admin/dashboard`, `/admin/analytics` and `/admin/content/*` (Dashboard, **Advanced analytics**, then App content). `AdminShell.tsx` and the dashboard page now use it instead of their own copies. |
+| `app/admin/dashboard/page.tsx` | Back to sign-ups only (the App usage section was removed). |
 
-What each part shows:
-- **Engagement cards:** Active today (`dau_today`, users + guest installs), Weekly active (`wau`, fixed 7 d), Monthly active (`mau`, fixed 30 d), Stickiness (`stickiness` %), Avg session (`avg_session_seconds`, with median ≈ `median_session_seconds_approx` for the chosen period).
+#### Part 1 — cards and charts
+No admin-api change: it calls the 4 aggregate endpoints from Step 8 in parallel. Each card shows its own error; if all four fail with the same message (e.g. prod dataset missing until Step 11 → `503`) one banner with *Try again* replaces the cards. `401`/`403` signs the admin out.
+- **Engagement cards:** Active today (`dau_today`, users + guest installs), Weekly active (`wau`, fixed 7 d), Monthly active (`mau`, fixed 30 d), Stickiness (`stickiness` %), Avg session (`avg_session_seconds`, with median ≈ `median_session_seconds_approx`).
 - **Daily active users:** area chart of `daily[].dau` (zero-filled days included); tooltip adds signed-in users and sessions; subtitle gives total sessions and the peak day.
-- **When people use the app:** 7×24 IST heatmap of `sessions` (Mon–Sun rows), one hue in 5 steps + empty track, legend Less→More; hovering a cell shows sessions and active users for that hour. Scrolls sideways inside its card on phones.
-- **Top features:** top 5 by `uses` (*Show all* expands), bar per feature, distinct signed-in `unique_users`, `change_pct` vs the previous period (*new* when the previous period had none).
-- **Unused features:** active registry features with 0 uses; toggle **≤ 5** switches to cold features (`max_uses=5`).
+- **When people use the app:** 7×24 IST heatmap of `sessions` (Mon–Sun rows), one hue in 5 steps; hover shows sessions and active users for that hour. Scrolls sideways inside its card on phones.
+- **Top features:** top 5 by `uses` (*Show all* expands), distinct signed-in `unique_users`, `change_pct` vs the previous period (*new* when the previous period had none).
+- **Unused features:** active registry features with 0 uses; **≤ 5** switches to cold features (`max_uses=5`).
 
-Numbers can lag by up to 3 h (rollup schedule) plus 10 min (admin-api cache); "Active today" can read low early in the day.
+Numbers lag by up to 3 h (rollup schedule) plus 10 min (admin-api cache).
 
-**Checklist (live, after pushing `brokenomore-web` `main` → Vercel deploy):**
-- [ ] **A. Deploy** — commit + push `brokenomore-web` to `main`; Vercel build green. (admin-api is unchanged, so the Cloud Build trigger doesn't fire.)
-- [ ] **B. Staging numbers** — sign in at `/admin` → *Dashboard* → scroll to **App usage** (Staging, 30 days). Cards match `deploy.sh check` / Step 8 J (`wau 12`, `mau 12` at the time); DAU chart has points on 2026-12-05 and 2026-12-07; heatmap has filled cells; Top features starts with `bills_subscriptions` / `gifts`.
-- [ ] **C. Controls** — 7 / 30 / 90 days reload all cards; Zero / ≤ 5 changes the unused list; Refresh reloads.
-- [ ] **D. Production** — switch to *Production*: one red banner (prod dataset not created until Step 11); switching back to Staging restores the cards.
-- [ ] **E. Phone** — narrow window: cards stack, heatmap scrolls inside its card, no page-wide sideways scroll.
+#### Part 2 — User Activity Explorer + audit table
 
-#### Part 2 — User Activity Explorer + audit table (next)
-Not started. Replaces the `audit: analytics_user_view` log line from Step 8 with a stored audit table, adds the Explorer UI (search a user → per-feature usage, daily chart, profile from Supabase at request time) and an audit list for admins.
+| File | What it does |
+| :-- | :-- |
+| `admin-api/sql/001_admin_audit_log.sql` (new) | Creates `public.admin_audit_log` (`id`, `at`, `admin_id`, `admin_email`, `action`, `target_user_id`, `env`, `details` jsonb) + indexes. RLS on with no policies, grants revoked from `anon`/`authenticated`, trigger refuses UPDATE/DELETE. Safe to re-run. |
+| `admin-api/src/audit.js` (new) | `writeAudit` (insert; also a JSON log line; throws → `503`), `readAudit` (newest first, `before` id cursor), `profilesById` (names/emails from `user_profiles` at request time; UUIDs only). |
+| `admin-api/src/analytics.js` | `getActiveUsers`: signed-in users ranked by uses in the range (`daily_user_feature_usage`; ids only). |
+| `admin-api/src/routes/analytics.js` | `GET /users?limit=25` (new, audited `analytics_user_list`), `GET /users/:userId` (now audited `analytics_user_view` **before** any data is read; replaces the Step 8 log line), `GET /audit?limit=25&before=` (new). None cached. |
+| `admin-api/scripts/check-analytics.js`, `README.md` | Check runs the new query; endpoints + audit table documented. |
+
+UI (`explorer.tsx`):
+- **Find a user:** search production accounts by name/email (existing `/admin/users?search=`), or paste a user id (needed for staging users: admin-api reads the **prod** Supabase, so staging ids have no name). *Show most active users* loads the top 25 for the period, **only on click** (each load is audited).
+- **User detail:** name/email/joined date (or "No production account"), copyable id, feature uses, features used, active days, last active, daily uses bar chart, per-feature table (uses, active days, last used). Changing env/period reloads it (and audits again).
+- **Access log:** when (IST), admin email, action (*Viewed user* / *Listed active users*), user (name looked up at read time, else short id), env + days. 25 per page, *Load older entries*. Refreshes after every audited call.
+
+**Checklist:**
+- [ ] **A. Audit table** (do this **before** B) — Supabase → **prod** project (the one in admin-api's `SUPABASE_URL`) → *SQL Editor* → paste `brokenomore-web/admin-api/sql/001_admin_audit_log.sql` → *Run*. Expect *Success, no rows*; *Table Editor* shows `admin_audit_log` (empty, RLS enabled).
+- [ ] **B. Deploy** — commit + push `brokenomore-web` `main`. It touches `admin-api/**`, so Cloud Build `admin-api-main` runs (revision `admin-api-00003-…`) **and** Vercel deploys the website.
+- [ ] **C. Sidebar** — `/admin/dashboard` shows sign-ups only; sidebar has *Advanced analytics* under *Dashboard*, highlighted on its page; content pages show the same sidebar.
+- [ ] **D. App usage** (Staging, 30 days) — cards match Step 8 J (`wau 12`, `mau 12` then); DAU points on 2026-12-05 and 2026-12-07; heatmap filled; Top features led by *Bills & subscriptions* / *Gifts*. 7/30/90 and Zero/≤ 5 reload; Refresh works.
+- [ ] **E. Production** — one red banner (prod dataset not created until Step 11); Explorer search still works (it reads Supabase), user detail shows "No feature use".
+- [ ] **F. Most active users** — *Show most active users* (Staging) lists the test accounts (ids, "No production account"); the access log gains a *Listed active users* row.
+- [ ] **G. User detail** — open one → stats, daily bars and feature table match its BigQuery rows; access log gains *Viewed user* with that id.
+- [ ] **H. Fail closed** (optional) — the audit table is the only gate: if A was skipped, opening a user shows "The audit log could not be written…" and no data.
+- [ ] **I. Append-only** (optional) — SQL Editor: `delete from public.admin_audit_log where id = 1;` → error `admin_audit_log is append-only`.
 
 ---
 
@@ -1282,7 +1304,9 @@ All under `/admin/analytics/*`, protected by `requireAdmin`, using a **read-only
 | `GET /admin/analytics/heatmap?days=30` | `hourly_activity` | 7×24 IST heatmap |
 | `GET /admin/analytics/features?days=30` | `daily_feature_usage` | Feature leaderboard + trend vs previous period |
 | `GET /admin/analytics/features/unused?days=30` | `feature_registry` ⟕ `daily_feature_usage` | Cold / unused features |
-| `GET /admin/analytics/users/:userId?days=30` | `daily_user_feature_usage` + Supabase `user_profiles` | User Activity Explorer |
+| `GET /admin/analytics/users?days=30&limit=25` | `daily_user_feature_usage` + Supabase `user_profiles` | Explorer: most active users (audited) |
+| `GET /admin/analytics/users/:userId?days=30` | `daily_user_feature_usage` + Supabase `user_profiles` | User Activity Explorer (audited) |
+| `GET /admin/analytics/audit?limit=25&before=` | Supabase `admin_audit_log` | Access log |
 
 All endpoints default to `env = 'prod'` and accept `env=staging` for QA.
 
@@ -1342,12 +1366,12 @@ WHERE r.is_active
 ORDER BY r.category, r.display_name;
 ```
 
-### 6.3 Admin Dashboard Sections (`/admin`)
+### 6.3 Admin Dashboard Sections (`/admin/analytics`, "Advanced analytics")
 1. **Engagement Overview:** DAU / WAU / MAU cards, stickiness (`DAU / MAU`), avg + median session length.
 2. **Peak Usage Heatmap:** 7×24 IST grid.
 3. **Feature Adoption Leaderboard:** most-used features, unique users, trend vs previous period.
 4. **Unused / Cold Features Panel:** registry features with 0 (or near-zero) usage in the last 7/30 days.
-5. **User Activity Explorer:** search by `user_id`; `admin-api` fetches display name/email from Supabase `user_profiles` **at request time** and returns it to the admin UI only. Names are never written to BigQuery. Access to this view is logged (admin id, viewed user id, timestamp) for audit.
+5. **User Activity Explorer:** search by `user_id`; `admin-api` fetches display name/email from Supabase `user_profiles` **at request time** and returns it to the admin UI only. Names are never written to BigQuery. Access to this view is logged (admin id, viewed user id, timestamp) for audit, in the append-only Supabase table `admin_audit_log`, written before any data is returned (Step 9).
 
 ---
 

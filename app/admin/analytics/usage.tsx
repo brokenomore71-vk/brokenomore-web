@@ -1,16 +1,14 @@
 'use client';
 
-// "App usage" section of /admin/dashboard: reads /admin/analytics/* on admin-api (BigQuery rollups,
+// "App usage" section of /admin/analytics (Advanced analytics): reads /admin/analytics/* on admin-api (BigQuery rollups,
 // rebuilt every 3 hours, IST days). See ANALYTICS_LOG_PIPELINE.md Sections 6.1 and 6.3.
 
 import { useEffect, useMemo, useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { IconArrowDownRight, IconArrowUpRight, IconChartBar, IconClock, IconFlame, IconSnowflake, IconUsers } from '@tabler/icons-react';
 import { adminGet, AdminApiError } from '@/lib/admin/client';
-import { C } from './charts';
-
-export type Env = 'staging' | 'prod';
-type Range = 7 | 30 | 90;
+import { C } from '../dashboard/charts';
+import { Card, CardError, d, dayMonth, duration, fullDate, nf, SectionTitle, Skeleton, type Env, type Range } from './shared';
 
 type DailyRow = { date: string; dau: number; sessions: number; logged_in_users: number; anonymous_installs: number };
 type Overview = {
@@ -38,65 +36,12 @@ type Unused = { features: { feature: string; display_name: string | null; catego
 type Slot<T> = { data: T | null; error: string };
 const empty = { data: null, error: '' };
 
-const nf = new Intl.NumberFormat('en-IN');
-const d = (iso: string) => new Date(`${iso}T00:00:00Z`);
-const dayMonth = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const fullDate = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-
 // The API lists weekdays Sun..Sat; the grid starts on Monday.
 const ROW_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const COLD_MAX = 5;
 const TOP = 5; // leaderboard rows before "Show all"
 
-function duration(s: number | null) {
-  if (s == null) return '–';
-  const sec = Math.round(s);
-  if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
-  if (m < 60) return `${m}m ${sec % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-
 const hourLabel = (h: number) => `${String(h).padStart(2, '0')}:00`;
-
-function Card({ className = '', children }: { className?: string; children: React.ReactNode }) {
-  return <section className={`min-w-0 rounded-[24px] bg-[#26262B] p-5 sm:p-6 ${className}`}>{children}</section>;
-}
-
-function Skeleton({ className }: { className: string }) {
-  return <div className={`animate-pulse rounded-lg bg-white/[0.06] ${className}`} />;
-}
-
-function CardError({ text }: { text: string }) {
-  return <p className="flex h-full min-h-[120px] items-center justify-center px-4 text-center text-sm text-[#fca5a5]">{text}</p>;
-}
-
-function Toggle<T extends string | number>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="flex rounded-full bg-[#26262B] p-1 text-xs" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={String(o.value)}
-          onClick={() => onChange(o.value)}
-          aria-pressed={value === o.value}
-          className={`rounded-full px-3 py-1 transition ${value === o.value ? 'bg-[#3a3a42] font-medium text-white' : 'text-[#8b8b94] hover:text-white'}`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function Stat({
   icon: Icon,
@@ -315,9 +260,17 @@ function Leaderboard({ features }: { features: Feature[] }) {
 
 // ------------------------------------------------------------------------------------------------ section
 
-export default function AppUsage({ reloadKey, onAuthError }: { reloadKey: number; onAuthError: () => void }) {
-  const [env, setEnv] = useState<Env>('staging');
-  const [range, setRange] = useState<Range>(30);
+export default function AppUsage({
+  env,
+  range,
+  reloadKey,
+  onAuthError,
+}: {
+  env: Env;
+  range: Range;
+  reloadKey: number;
+  onAuthError: () => void;
+}) {
   const [cold, setCold] = useState(false);
 
   const [overview, setOverview] = useState<Slot<Overview>>(empty);
@@ -366,36 +319,8 @@ export default function AppUsage({ reloadKey, onAuthError }: { reloadKey: number
   }, [o]);
 
   return (
-    <section aria-labelledby="app-usage" className="mt-10">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 id="app-usage" className="text-xl font-semibold tracking-tight">
-            App usage
-          </h2>
-          <p className="mt-0.5 text-xs text-[#8b8b94]">From app events · updated every 3 hours · India time</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Toggle
-            label="Data source"
-            value={env}
-            onChange={setEnv}
-            options={[
-              { value: 'staging', label: 'Staging' },
-              { value: 'prod', label: 'Production' },
-            ]}
-          />
-          <Toggle
-            label="Period"
-            value={range}
-            onChange={setRange}
-            options={[
-              { value: 7, label: '7 days' },
-              { value: 30, label: '30 days' },
-              { value: 90, label: '90 days' },
-            ]}
-          />
-        </div>
-      </div>
+    <section aria-labelledby="app-usage">
+      <SectionTitle id="app-usage" title="App usage" sub="From app events · updated every 3 hours · India time" />
 
       {sharedError ? (
         <div role="alert" className="mt-5 flex items-center justify-between gap-4 rounded-2xl border border-[#EF4444]/30 bg-[#EF4444]/10 px-4 py-3 text-sm text-[#fca5a5]">

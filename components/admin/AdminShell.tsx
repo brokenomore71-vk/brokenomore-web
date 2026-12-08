@@ -4,35 +4,16 @@
 // Sign-in happens at /admin; without an admin session these pages send you there.
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import Image from 'next/image';
-import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import {
-  IconCalendarEvent,
-  IconCreditCard,
-  IconHelpCircle,
-  IconLayoutDashboard,
-  IconLoader2,
-  IconLogout,
-  IconMenu2,
-  IconPresentation,
-  IconX,
-} from '@tabler/icons-react';
+import { useRouter } from 'next/navigation';
+import { IconLoader2, IconMenu2 } from '@tabler/icons-react';
 import type { Session } from '@supabase/supabase-js';
 import { adminSupabase, isAdminSession } from '@/lib/admin/client';
 import { adminApi, API_BASE, ApiError, type SessionInfo } from '@/lib/admin/api';
-import { cn } from '@/lib/utils';
+import AdminSidebar from './AdminSidebar';
 import { Button, ToastProvider } from './ui';
 
 const AdminContext = createContext<SessionInfo | null>(null);
 export const useAdminSession = () => useContext(AdminContext);
-
-export const CONTENT_NAV = [
-  { href: '/admin/content/credit-cards', label: 'Credit Cards', icon: IconCreditCard },
-  { href: '/admin/content/festivals', label: 'Festivals', icon: IconCalendarEvent },
-  { href: '/admin/content/feature-slides', label: 'Feature Slides', icon: IconPresentation },
-  { href: '/admin/content/faqs', label: 'FAQs', icon: IconHelpCircle },
-];
 
 type State = { stage: 'loading' } | { stage: 'error'; message: string } | { stage: 'ready'; info: SessionInfo };
 
@@ -118,60 +99,11 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
 }
 
 function Frame({ info, onSignOut, children }: { info: SessionInfo; onSignOut: () => void; children: React.ReactNode }) {
-  const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
-  const closeNav = () => setNavOpen(false);
-
-  const link = (active: boolean) =>
-    cn(
-      'flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition',
-      active ? 'bg-[#2C2C32] font-medium text-white' : 'text-[#a1a1aa] hover:bg-white/[0.04] hover:text-white',
-    );
 
   return (
     <div className="flex min-h-screen bg-[#1C1C20]">
-      {navOpen && <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setNavOpen(false)} />}
-      <aside
-        className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-white/[0.06] bg-[#1C1C20] px-4 py-6 transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0',
-          navOpen ? 'translate-x-0' : '-translate-x-full',
-        )}
-      >
-        <div className="flex items-center gap-2.5 px-2">
-          <Image src="/assets/images/main_logo.png" alt="" width={30} height={30} className="h-[30px] w-[30px] rounded-lg" />
-          <span className="text-[15px] font-semibold tracking-[0.06em]">BROKENOMORE</span>
-          <button className="ml-auto text-[#85868c] lg:hidden" onClick={() => setNavOpen(false)} aria-label="Close menu">
-            <IconX size={20} />
-          </button>
-        </div>
-
-        <nav className="mt-10 space-y-1.5">
-          <Link href="/admin/dashboard" className={link(false)} onClick={closeNav}>
-            <IconLayoutDashboard size={19} stroke={1.6} />
-            Dashboard
-          </Link>
-          <p className="px-3.5 pb-1 pt-5 text-[11px] font-medium uppercase tracking-wider text-[#5c5c63]">App content</p>
-          {CONTENT_NAV.map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} onClick={closeNav} className={link(!!pathname?.startsWith(href))}>
-              <Icon size={19} stroke={1.6} />
-              {label}
-            </Link>
-          ))}
-        </nav>
-
-        <div className="mt-auto">
-          <p className="truncate px-3.5 pb-2 text-xs text-[#5c5c63]" title={info.email}>
-            {info.email}
-          </p>
-          <button
-            onClick={onSignOut}
-            className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm text-[#a1a1aa] transition hover:bg-white/[0.04] hover:text-white"
-          >
-            <IconLogout size={19} stroke={1.6} />
-            Log out
-          </button>
-        </div>
-      </aside>
+      <AdminSidebar open={navOpen} onClose={() => setNavOpen(false)} onSignOut={onSignOut} email={info.email} />
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-3 px-4 pt-5 sm:px-8 lg:hidden">

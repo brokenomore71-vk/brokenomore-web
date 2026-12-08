@@ -211,3 +211,19 @@ export async function getUserActivity(env, days, userId) {
     daily: lastIstDays(days).map((date) => ({ date, uses: byDate.get(date) ?? 0 })),
   };
 }
+
+/** Signed-in users ranked by feature uses in the range (ids only; the route adds profiles). */
+export async function getActiveUsers(env, days, limit) {
+  const rows = await runQuery(
+    `SELECT user_id, SUM(uses) AS uses, COUNT(DISTINCT day_ist) AS active_days,
+            COUNT(DISTINCT feature) AS features,
+            FORMAT_TIMESTAMP('%FT%TZ', MAX(last_used_at)) AS last_used_at
+     FROM ${t(env, 'daily_user_feature_usage')}
+     WHERE env = @env AND day_ist > ${SINCE} AND user_id IS NOT NULL
+     GROUP BY user_id
+     ORDER BY uses DESC, last_used_at DESC
+     LIMIT @limit`,
+    { env, days, limit }
+  );
+  return { env, days, users: rows };
+}

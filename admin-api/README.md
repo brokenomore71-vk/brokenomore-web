@@ -19,12 +19,19 @@ It holds the Supabase **service-role key**, which must never be in the website. 
 | GET | `/admin/analytics/heatmap` | 7×24 IST grid of sessions and active users |
 | GET | `/admin/analytics/features` | feature leaderboard + previous-period trend |
 | GET | `/admin/analytics/features/unused?max_uses=0` | active features used at most `max_uses` times |
-| GET | `/admin/analytics/users/:userId` | one user's feature usage + profile (each view is logged) |
+| GET | `/admin/analytics/users?limit=25` | most active signed-in users in the range + profiles (audited) |
+| GET | `/admin/analytics/users/:userId` | one user's feature usage + profile (audited) |
+| GET | `/admin/analytics/audit?limit=25&before=` | audit log, newest first, viewed users' names looked up at read time |
 
 Analytics endpoints take `?days=` (1–90, default 30) and `?env=` (`prod` default, or `staging`). They read
 BigQuery rollup tables only (refreshed every 3 h), with a 1 GB cap per query and 10 min caching (not for
 `/users/:userId`). Without GCP credentials they answer `503`; the prod dataset answers `503` until it exists.
-See `ANALYTICS_LOG_PIPELINE.md` (Step 8) in the app repo.
+See `ANALYTICS_LOG_PIPELINE.md` (Steps 8–9) in the app repo.
+
+**Audit log:** both `/admin/analytics/users` endpoints first write a row to the Supabase table
+`public.admin_audit_log` (create it once with `sql/001_admin_audit_log.sql` in the SQL editor of the project in
+`SUPABASE_URL`). If that write fails they answer `503` and return no data. The table is append-only and only
+this service (service role) can read it.
 
 ## Environment
 
