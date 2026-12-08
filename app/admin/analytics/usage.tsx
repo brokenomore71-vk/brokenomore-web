@@ -4,8 +4,8 @@
 // rebuilt every 3 hours, IST days). See ANALYTICS_LOG_PIPELINE.md Sections 6.1 and 6.3.
 
 import { useEffect, useMemo, useState } from 'react';
-import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { IconArrowDownRight, IconArrowUpRight, IconChartBar, IconClock, IconFlame, IconSnowflake, IconUsers } from '@tabler/icons-react';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { IconActivity, IconArrowDownRight, IconArrowUpRight, IconChartBar, IconClock, IconFlame, IconSnowflake, IconTrendingUp, IconUsers } from '@tabler/icons-react';
 import { adminGet, AdminApiError } from '@/lib/admin/client';
 import { C } from '../dashboard/charts';
 import { Card, CardError, d, dayMonth, duration, fullDate, nf, SectionTitle, Skeleton, Toggle, type Env, type Range } from './shared';
@@ -370,6 +370,233 @@ function Leaderboard({ features }: { features: Feature[] }) {
   );
 }
 
+// ------------------------------------------------------------------------------------ new insight cards
+
+type HourPoint = { hour: number; label: string; sessions: number; pct: number };
+
+function HourTip({ active, payload }: { active?: boolean; payload?: { payload: HourPoint }[] }) {
+  if (!active || !payload?.length) return null;
+  const p = payload[0].payload;
+  return (
+    <div className="rounded-lg border border-white/10 bg-[#141417] px-3 py-2 text-xs shadow-xl">
+      <p className="text-[#8b8b94]">
+        {hourLabel(p.hour)}–{hourLabel((p.hour + 1) % 24)} IST
+      </p>
+      <p className="mt-0.5 font-semibold tabular-nums text-white">
+        {nf.format(p.sessions)} {p.sessions === 1 ? 'session' : 'sessions'} ({p.pct}%)
+      </p>
+    </div>
+  );
+}
+
+function HourlyRhythmCard({ data, range }: { data: Heatmap; range: Range }) {
+  const { hours, peakHour, weekdayPct, weekendPct } = useMemo(() => {
+    const totals = Array.from({ length: 24 }, () => 0);
+    let totalSessions = 0;
+    let wkday = 0;
+    let wkend = 0;
+    data.sessions.forEach((row, dayIdx) => {
+      row.forEach((v, hr) => {
+        totals[hr] += v;
+        totalSessions += v;
+        if (dayIdx === 0 || dayIdx === 6) wkend += v;
+        else wkday += v;
+      });
+    });
+    let best = 0;
+    totals.forEach((v, i) => {
+      if (v > totals[best]) best = i;
+    });
+    const points: HourPoint[] = totals.map((sessions, hour) => ({
+      hour,
+      label: String(hour).padStart(2, '0'),
+      sessions,
+      pct: totalSessions > 0 ? Math.round((sessions / totalSessions) * 100) : 0,
+    }));
+    return {
+      hours: points,
+      peakHour: best,
+      weekdayPct: totalSessions > 0 ? Math.round((wkday / totalSessions) * 100) : 0,
+      weekendPct: totalSessions > 0 ? Math.round((wkend / totalSessions) * 100) : 0,
+    };
+  }, [data]);
+
+  const axis = { tickLine: false, axisLine: false, tick: { fill: C.axis, fontSize: 10 } } as const;
+  const hasAny = hours.some((h) => h.sessions > 0);
+
+  return (
+    <>
+      <p className="mt-0.5 text-xs text-[#8b8b94]">
+        {hasAny ? (
+          <>
+            <span className="font-medium text-[#e4e4e7]">{weekdayPct}%</span> weekdays ·{' '}
+            <span className="font-medium text-[#e4e4e7]">{weekendPct}%</span> weekends ({range}d)
+          </>
+        ) : (
+          `Hourly distribution in ${range} days`
+        )}
+      </p>
+      <div className="mt-4 h-[190px]">
+        {!hasAny ? (
+          <p className="flex h-full items-center justify-center text-sm text-[#8b8b94]">No sessions in this period.</p>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={hours} margin={{ top: 8, right: 4, bottom: 0, left: -24 }}>
+              <CartesianGrid vertical={false} stroke={C.grid} strokeDasharray="4 4" />
+              <XAxis dataKey="label" {...axis} interval={3} />
+              <YAxis {...axis} allowDecimals={false} width={40} />
+              <Tooltip cursor={{ fill: 'rgba(255,255,255,0.04)' }} content={<HourTip />} />
+              <Bar dataKey="sessions" radius={[4, 4, 0, 0]}>
+                {hours.map((h) => (
+                  <Cell key={h.hour} fill={h.hour === peakHour ? C.orange : C.violet} fillOpacity={h.hour === peakHour ? 1 : 0.75} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+    </>
+  );
+}
+
+type DepthPoint = { date: string; ratio: number; sessions: number; dau: number };
+
+function DepthTip({ active, payload }: { active?: boolean; payload?: { payload: DepthPoint }[] }) {
+  if (!active || !payload?.length) return null;
+  const p = payload[0].payload;
+  return (
+    <div className="rounded-lg border border-white/10 bg-[#141417] px-3 py-2 text-xs shadow-xl">
+      <p className="text-[#8b8b94]">{fullDate.format(d(p.date))}</p>
+      <p className="mt-0.5 font-semibold tabular-nums text-white">{p.ratio.toFixed(2)} sessions / user</p>
+      <p className="mt-0.5 tabular-nums text-[#a1a1aa]">
+        {nf.format(p.sessions)} sessions · {nf.format(p.dau)} users
+      </p>
+    </div>
+  );
+}
+
+function SessionDepthCard({ daily, range }: { daily: DailyRow[]; range: Range }) {
+  const { points, avgRatio } = useMemo(() => {
+    const totalSess = daily.reduce((s, r) => s + r.sessions, 0);
+    const totalDau = daily.reduce((s, r) => s + r.dau, 0);
+    const pts: DepthPoint[] = daily.map((r) => ({
+      date: r.date,
+      ratio: r.dau > 0 ? Number((r.sessions / r.dau).toFixed(2)) : 0,
+      sessions: r.sessions,
+      dau: r.dau,
+    }));
+    return { points: pts, avgRatio: totalDau > 0 ? (totalSess / totalDau).toFixed(2) : null };
+  }, [daily]);
+
+  const axis = { tickLine: false, axisLine: false, tick: { fill: C.axis, fontSize: 10 } } as const;
+  const hasAny = points.some((p) => p.ratio > 0);
+
+  return (
+    <>
+      <p className="mt-0.5 text-xs text-[#8b8b94]">
+        {avgRatio ? (
+          <>
+            Avg <span className="font-medium tabular-nums text-[#e4e4e7]">{avgRatio}×</span> sessions per active user ({range}d)
+          </>
+        ) : (
+          `Repeat engagement in ${range} days`
+        )}
+      </p>
+      <div className="mt-4 h-[190px]">
+        {!hasAny ? (
+          <p className="flex h-full items-center justify-center text-sm text-[#8b8b94]">No session depth data yet.</p>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={points} margin={{ top: 8, right: 6, bottom: 0, left: -24 }}>
+              <defs>
+                <linearGradient id="depthFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={C.orange} stopOpacity={0.35} />
+                  <stop offset="100%" stopColor={C.orange} stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid vertical={false} stroke={C.grid} strokeDasharray="4 4" />
+              <XAxis
+                dataKey="date"
+                {...axis}
+                interval={range === 7 ? 0 : range === 30 ? 6 : 14}
+                tickFormatter={(v: string) => dayMonth.format(d(v))}
+              />
+              <YAxis {...axis} width={40} />
+              <Tooltip cursor={{ stroke: 'rgba(255,255,255,0.25)' }} content={<DepthTip />} />
+              {avgRatio && <ReferenceLine y={Number(avgRatio)} stroke="rgba(255,255,255,0.2)" strokeDasharray="3 3" />}
+              <Area
+                type="monotone"
+                dataKey="ratio"
+                stroke={C.orange}
+                strokeWidth={2}
+                fill="url(#depthFill)"
+                activeDot={{ r: 4, fill: C.violet, stroke: '#26262B', strokeWidth: 2 }}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+    </>
+  );
+}
+
+function FeatureMomentumCard({ features, range }: { features: Feature[]; range: Range }) {
+  const movers = useMemo(() => {
+    const withChange = features.filter((f) => f.change_pct !== null && (f.uses > 0 || f.prev_uses > 0));
+    const rising = withChange
+      .filter((f) => (f.change_pct ?? 0) > 0)
+      .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0))
+      .slice(0, 3);
+    const cooling = withChange
+      .filter((f) => (f.change_pct ?? 0) < 0)
+      .sort((a, b) => (a.change_pct ?? 0) - (b.change_pct ?? 0))
+      .slice(0, 3);
+    const list = [...rising, ...cooling];
+    const maxAbs = Math.max(1, ...list.map((f) => Math.abs(f.change_pct ?? 0)));
+    return { list, maxAbs };
+  }, [features]);
+
+  return (
+    <>
+      <p className="mt-0.5 text-xs text-[#8b8b94]">Biggest % shifts vs the previous {range} days</p>
+      <div className="mt-4">
+        {movers.list.length === 0 ? (
+          <p className="flex h-[190px] items-center justify-center text-sm text-[#8b8b94]">Need two periods of data for trends.</p>
+        ) : (
+          <ul className="space-y-3">
+            {movers.list.map((f) => {
+              const pct = f.change_pct ?? 0;
+              const up = pct >= 0;
+              const w = Math.min(100, Math.round((Math.abs(pct) / movers.maxAbs) * 100));
+              return (
+                <li key={f.feature}>
+                  <div className="flex items-center justify-between gap-2 text-[13px]">
+                    <span className="min-w-0 flex-1 truncate text-[#f4f4f5]" title={f.feature}>
+                      {f.display_name}
+                    </span>
+                    <span className={`shrink-0 text-xs font-medium tabular-nums ${up ? 'text-[#86efac]' : 'text-[#fca5a5]'}`}>
+                      {up ? '+' : ''}
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1">
+                    <div className="flex justify-end overflow-hidden rounded-l-full bg-white/[0.04]">
+                      {!up && <div className="h-1.5 rounded-l-full bg-[#fca5a5]/80" style={{ width: `${w}%` }} />}
+                    </div>
+                    <div className="flex justify-start overflow-hidden rounded-r-full bg-white/[0.04]">
+                      {up && <div className="h-1.5 rounded-r-full bg-[#86efac]/80" style={{ width: `${w}%` }} />}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
 // ------------------------------------------------------------------------------------------------ section
 
 export default function AppUsage({
@@ -685,6 +912,51 @@ export default function AppUsage({
                     <Skeleton key={i} className="h-8 w-full" />
                   ))}
                 </div>
+              )}
+            </Card>
+
+            {/* 24-hour rhythm */}
+            <Card>
+              <h3 className="flex items-center gap-2 text-lg font-semibold">
+                <IconClock size={18} stroke={1.7} className="text-[#a1a1aa]" />
+                24-hour rhythm
+              </h3>
+              {heatmap.error ? (
+                <CardError text={heatmap.error} />
+              ) : heatmap.data ? (
+                <HourlyRhythmCard data={heatmap.data} range={range} />
+              ) : (
+                <Skeleton className="mt-4 h-[210px] w-full" />
+              )}
+            </Card>
+
+            {/* Session depth */}
+            <Card>
+              <h3 className="flex items-center gap-2 text-lg font-semibold">
+                <IconActivity size={18} stroke={1.7} className="text-[#a1a1aa]" />
+                Sessions per user
+              </h3>
+              {overview.error ? (
+                <CardError text={overview.error} />
+              ) : o ? (
+                <SessionDepthCard daily={o.daily} range={range} />
+              ) : (
+                <Skeleton className="mt-4 h-[210px] w-full" />
+              )}
+            </Card>
+
+            {/* Feature momentum */}
+            <Card>
+              <h3 className="flex items-center gap-2 text-lg font-semibold">
+                <IconTrendingUp size={18} stroke={1.7} className="text-[#a1a1aa]" />
+                Feature momentum
+              </h3>
+              {features.error ? (
+                <CardError text={features.error} />
+              ) : features.data ? (
+                <FeatureMomentumCard features={features.data} range={range} />
+              ) : (
+                <Skeleton className="mt-4 h-[210px] w-full" />
               )}
             </Card>
           </div>
