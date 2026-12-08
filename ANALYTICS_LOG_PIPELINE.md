@@ -16,7 +16,7 @@ This section is the living status of the rollout. **Update it at the end of ever
 
 ### ⏩ RESUME HERE (status 2026-12-08)
 - **Steps 1–7 complete, committed, and pushed on `staging_phase2_2.0.3`** (latest `da625699`; staging deployed). `05_create_rollups_staging.sql` and `06_rollup_3day_staging.sql` are run and scheduled (`analytics_staging_rollup_3h`, `asia-south1`).
-- **Step 8 done 2026-12-08 (code side):** admin-api runs on Cloud Run (`https://admin-api-448142641323.asia-south1.run.app`, as `admin-api-analytics`, no key; org policy blocks SA keys), Vercel switched, all 5 `/admin/analytics/*` endpoints return 200 on staging. Render service deleted. Auto-deploy on push to `main` added (`admin-api/cloudbuild.yaml` + `deploy.sh ci-setup`). Remaining: checklist L–O (upload, ci-setup, Console trigger, first push = first auto-deploy); commit this repo's doc + `07` SQL; re-copy this doc into `brokenomore-web` after each update. **Next: Step 9** (admin dashboard analytics UI + User Activity Explorer audit table).
+- **Step 8 done 2026-12-08:** admin-api on Cloud Run (`https://admin-api-448142641323.asia-south1.run.app`, runs as `admin-api-analytics`, no key; org policy blocks SA keys). Render deleted. Vercel build now uses the Cloud Run URL (verified in the live JS). Auto-deploy: Cloud Build trigger `admin-api-main` (global) on push to `brokenomore-web` `main` touching `admin-api/**`. Committed + pushed: `brokenomore-web` `67f6662`, this repo `937e54c3`. First auto-deploy confirmed (checklist O). **Next: Step 9** (admin dashboard analytics UI + User Activity Explorer audit table).
 - **How testing works:** the user runs the module's steps on a staging build (`flutter run --dart-define-from-file=env/staging.json`), presses Home to flush, runs the module's BigQuery query (location asia-south1) and pastes the result. Check the expected rows from the module's Events table, one session, `has_user = true`, and no personal data. Then tick the module in the test plan and give the next module's steps and query (T6 filter is in the test plan table).
 - **Open points:**
   1. T2: auto-pay showed `autopay_on`/`autopay_off` twice within 2 s. Ask the user whether they toggled 4 times; if not, check for a double fire in `bill_detail.dart` `_toggleAutoPay`.
@@ -52,7 +52,7 @@ This section is the living status of the rollout. **Update it at the end of ever
 | 5 | `AnalyticsNavigatorObserver` in `main.dart`; optional `name` on `slideFromRight` / `noTransitionRoute`; tab-switch screen views | App | ✅ Done 2026-12-05 |
 | 6 | Instrument feature modules **one per sub-step** (route names + `track()` calls + that module's `print()` cleanup). Verify Razorpay / Digio round-trip = one session | App | ✅ Done 2026-12-07 — all modules (6a–6i) & device tests (T1–T11) passed; ready to commit |
 | 7 | Rollup tables + scheduled queries (every 3 h, dedupe, IST, 3-day rebuild) | SQL + Console | ✅ Done 2026-12-08 (`analytics_staging`, 3-h schedule active) |
-| 8 | `admin-api` read-only SA + `/admin/analytics/*` endpoints (admin-api → Cloud Run) | Other repo + Cloud Shell | ✅ Done 2026-12-08 (Cloud Run live, 5 endpoints 200 on staging, Render deleted); commit pending |
+| 8 | `admin-api` read-only SA + `/admin/analytics/*` endpoints (admin-api → Cloud Run) | Other repo + Cloud Shell | ✅ Done 2026-12-08 (Cloud Run live, 5 endpoints 200 on staging, Render deleted, auto-deploy on push to `main`) |
 | 9 | Admin dashboard sections + User Activity Explorer audit log | Other repo | ⬜ |
 | 10 | Privacy: account-deletion purge job, Privacy Policy, Play Data Safety / iOS privacy | Backend + stores | ⬜ |
 | 11 | Prod cutover: `analytics` dataset, prod `analytics-ingest`, Kong `/ingest/*` route, alerts | Console + Cloud Shell | ⬜ |
@@ -845,7 +845,7 @@ Endpoint details (beyond Section 6.1):
   - *Show included and ignored file filters* → Included files: `admin-api/**`.
   - Configuration: **Cloud Build configuration file** → location *Repository* → `admin-api/cloudbuild.yaml`.
   - Service account: `admin-api-deployer@brokenomore-504006.iam.gserviceaccount.com` → *Create*.
-- [ ] **O. First run** — commit + push `brokenomore-web` to `main` (it changes `admin-api/**`, so the trigger fires) → Cloud Build → *History* shows the build green → Cloud Run → `admin-api` → *Revisions* shows `admin-api-00002-…` → `bash admin-api/deploy.sh test` passes again.
+- [x] **O. First run** (2026-12-08: trigger build green, revision `admin-api-00002` serving, `/admin` loads) — commit + push `brokenomore-web` to `main` (it changes `admin-api/**`, so the trigger fires) → Cloud Build → *History* shows the build green → Cloud Run → `admin-api` → *Revisions* shows `admin-api-00002-…` → `bash admin-api/deploy.sh test` passes again.
 
 ---
 
