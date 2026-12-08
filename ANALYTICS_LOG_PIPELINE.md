@@ -1,6 +1,6 @@
 # Application Analytics & Log Pipeline Plan (`AppLogger` → Ingest Service → BigQuery → Admin Dashboard)
 
-> **Copy note:** the master copy of this file lives in the app repo (`broke_no_more`, branch `staging_phase2_2.0.3`). This copy in `brokenomore-web` was synced on 2026-12-08 after Step 9 parts 1 + 2 (code). Relative links (`analytics/…`, `lib/…`, `analytics_ingest/…`) point into the app repo; `admin-api/…` paths are in this repo. Edit the master and copy it here, not the other way round.
+> **Copy note:** the master copy of this file lives in the app repo (`broke_no_more`, branch `staging_phase2_2.0.3`). This copy in `brokenomore-web` was synced on 2026-12-08 after Step 10 part 1 (code). Relative links (`analytics/…`, `lib/…`, `analytics_ingest/…`) point into the app repo; `admin-api/…` paths are in this repo. Edit the master and copy it here, not the other way round.
 
 This document defines the end-to-end architecture, event contract, ingestion pipeline, BigQuery schema, and dashboard analytics for tracking live application usage across the **Flutter mobile app**, a dedicated **analytics ingest service on GCP**, **admin-api**, and the **Next.js Admin Dashboard**.
 
@@ -17,7 +17,8 @@ This section is the living status of the rollout. **Update it at the end of ever
 ### ⏩ RESUME HERE (status 2026-12-08)
 - **Steps 1–7 complete, committed, and pushed on `staging_phase2_2.0.3`** (latest `da625699`; staging deployed). `05_create_rollups_staging.sql` and `06_rollup_3day_staging.sql` are run and scheduled (`analytics_staging_rollup_3h`, `asia-south1`).
 - **Step 8 done 2026-12-08:** admin-api on Cloud Run (`https://admin-api-448142641323.asia-south1.run.app`, runs as `admin-api-analytics`, no key; org policy blocks SA keys). Render deleted. Vercel build now uses the Cloud Run URL (verified in the live JS). Auto-deploy: Cloud Build trigger `admin-api-main` (global) on push to `brokenomore-web` `main` touching `admin-api/**`. Committed + pushed: `brokenomore-web` `67f6662`, this repo `937e54c3`. First auto-deploy confirmed (checklist O). **Next: Step 9** (admin dashboard analytics UI + User Activity Explorer audit table).
-- **Step 9 parts 1 + 2 code written 2026-12-08.** Part 1 (cards + charts) was pushed to the dashboard (`brokenomore-web` `b2dfa59`), then **moved to its own page `/admin/analytics` ("Advanced analytics" in the sidebar)** at the user's request; part 2 (User Activity Explorer + Supabase audit table) is on that page too. Lint, typecheck and `next build` pass; UI checked with mock data only. **Next:** user runs the Step 9 checklist (A: create `admin_audit_log` in prod Supabase **before** pushing; B: push `brokenomore-web` `main`, which deploys both Vercel and admin-api; C–I: live checks). Then Step 10.
+- **Step 9 deployed 2026-12-08** (`brokenomore-web` `49e300c`: `/admin/analytics` page, Explorer, audit log; this repo `9adfb8aa`). `admin_audit_log` created in **prod** Supabase (checklist A; staging Supabase doesn't need it: admin-api only talks to prod). Live checks C–I **all passed** (reported 2026-12-08). **Step 9 done.**
+- **Step 10 part 1 code written 2026-12-08 (not committed):** account-deletion purge = migration `120_analytics_deletion_queue.sql` (trigger on `auth.users` delete → `analytics_deletion_queue`) + daily Cloud Run Job `analytics-purge-staging` (`analytics_purge/`). Unit tests pass. **Next:** user runs the Step 10 part 1 checklist (staging), then part 2 (Privacy Policy), then part 3 (Play Data Safety / iOS privacy answers).
 - **How testing works:** the user runs the module's steps on a staging build (`flutter run --dart-define-from-file=env/staging.json`), presses Home to flush, runs the module's BigQuery query (location asia-south1) and pastes the result. Check the expected rows from the module's Events table, one session, `has_user = true`, and no personal data. Then tick the module in the test plan and give the next module's steps and query (T6 filter is in the test plan table).
 - **Open points:**
   1. T2: auto-pay showed `autopay_on`/`autopay_off` twice within 2 s. Ask the user whether they toggled 4 times; if not, check for a double fire in `bill_detail.dart` `_toggleAutoPay`.
@@ -43,6 +44,8 @@ This section is the living status of the rollout. **Update it at the end of ever
 | 2026-12-05 | Code lives in this repo: `analytics/` (registry, SQL) and `analytics_ingest/` (service + Cloud Shell deploy script). |
 | 2026-12-08 | **Analytics UI lives on its own page `/admin/analytics` ("Advanced analytics")**, not on `/admin/dashboard` (user's call after part 1 was first put on the dashboard). All admin pages now share one sidebar (`components/admin/AdminSidebar.tsx`). |
 | 2026-12-08 | **Audit log = Supabase table `public.admin_audit_log` in the prod project** admin-api already uses (service role; RLS on, no policies, append-only trigger). Not BigQuery: admin-api only has read access there, and the log is admin data, not app events. **Fail closed:** if the audit row can't be written, the Explorer returns no data (`503`). Listing the most active users is audited too, and loads only on click. |
+| 2026-12-08 | **Account-deletion purge = DB trigger + queue + daily Cloud Run Job.** A trigger on `auth.users` DELETE writes the id to `public.analytics_deletion_queue` (catches in-app `delete_user_account()` and manual deletions after a `/delete-account` email; `delete_user_account()` unchanged). Job `analytics-purge-<env>` (own SA `analytics-purge`: `bigquery.jobUser` + `dataEditor` on its dataset only; Supabase key in Secret Manager) runs daily 04:30 IST. Not in admin-api (read-only, browser-facing) nor analytics-ingest (public ingress, no Supabase key). |
+| 2026-12-08 | **Purge waits 48 h after deletion**: rows still in the BigQuery streaming buffer can't be deleted by DML, and the rollups rebuild the last 3 days. Signed-out rows from the user's installs (`user_id IS NULL`, same `anonymous_id`) are deleted too, so pre-login activity can't be linked back. |
 | 2026-12-08 | **`admin-api` moves from Render to Cloud Run** (`admin-api`, `asia-south1`, runs as `admin-api-analytics`). Reason: org policy `iam.disableServiceAccountKeyCreation` blocks SA keys; on Cloud Run BigQuery uses the runtime identity, so no key exists. Supabase service-role key → Secret Manager. Also removes Render free-plan cold starts. |
 
 ### Steps
@@ -56,8 +59,8 @@ This section is the living status of the rollout. **Update it at the end of ever
 | 6 | Instrument feature modules **one per sub-step** (route names + `track()` calls + that module's `print()` cleanup). Verify Razorpay / Digio round-trip = one session | App | ✅ Done 2026-12-07 — all modules (6a–6i) & device tests (T1–T11) passed; ready to commit |
 | 7 | Rollup tables + scheduled queries (every 3 h, dedupe, IST, 3-day rebuild) | SQL + Console | ✅ Done 2026-12-08 (`analytics_staging`, 3-h schedule active) |
 | 8 | `admin-api` read-only SA + `/admin/analytics/*` endpoints (admin-api → Cloud Run) | Other repo + Cloud Shell | ✅ Done 2026-12-08 (Cloud Run live, 5 endpoints 200 on staging, Render deleted, auto-deploy on push to `main`) |
-| 9 | Admin dashboard sections + User Activity Explorer audit log | Other repo | 🟡 Parts 1 + 2 written 2026-12-08 on `/admin/analytics`; awaiting audit table + deploy + live check |
-| 10 | Privacy: account-deletion purge job, Privacy Policy, Play Data Safety / iOS privacy | Backend + stores | ⬜ |
+| 9 | Admin dashboard sections + User Activity Explorer audit log | Other repo | ✅ Done 2026-12-08 (`/admin/analytics`, audit table in prod Supabase, live checks C–I passed) |
+| 10 | Privacy: account-deletion purge job, Privacy Policy, Play Data Safety / iOS privacy | Supabase + Cloud Shell + website + stores | 🟡 Part 1 (purge job) written 2026-12-08, awaiting staging setup; parts 2–3 next |
 | 11 | Prod cutover: `analytics` dataset, prod `analytics-ingest`, Kong `/ingest/*` route, alerts | Console + Cloud Shell | ⬜ |
 
 ### Step 1 — what was done (2026-12-05)
@@ -890,15 +893,49 @@ UI (`explorer.tsx`):
 - **Access log:** when (IST), admin email, action (*Viewed user* / *Listed active users*), user (name looked up at read time, else short id), env + days. 25 per page, *Load older entries*. Refreshes after every audited call.
 
 **Checklist:**
-- [ ] **A. Audit table** (do this **before** B) — Supabase → **prod** project (the one in admin-api's `SUPABASE_URL`) → *SQL Editor* → paste `brokenomore-web/admin-api/sql/001_admin_audit_log.sql` → *Run*. Expect *Success, no rows*; *Table Editor* shows `admin_audit_log` (empty, RLS enabled).
-- [ ] **B. Deploy** — commit + push `brokenomore-web` `main`. It touches `admin-api/**`, so Cloud Build `admin-api-main` runs (revision `admin-api-00003-…`) **and** Vercel deploys the website.
-- [ ] **C. Sidebar** — `/admin/dashboard` shows sign-ups only; sidebar has *Advanced analytics* under *Dashboard*, highlighted on its page; content pages show the same sidebar.
-- [ ] **D. App usage** (Staging, 30 days) — cards match Step 8 J (`wau 12`, `mau 12` then); DAU points on 2026-12-05 and 2026-12-07; heatmap filled; Top features led by *Bills & subscriptions* / *Gifts*. 7/30/90 and Zero/≤ 5 reload; Refresh works.
-- [ ] **E. Production** — one red banner (prod dataset not created until Step 11); Explorer search still works (it reads Supabase), user detail shows "No feature use".
-- [ ] **F. Most active users** — *Show most active users* (Staging) lists the test accounts (ids, "No production account"); the access log gains a *Listed active users* row.
-- [ ] **G. User detail** — open one → stats, daily bars and feature table match its BigQuery rows; access log gains *Viewed user* with that id.
-- [ ] **H. Fail closed** (optional) — the audit table is the only gate: if A was skipped, opening a user shows "The audit log could not be written…" and no data.
-- [ ] **I. Append-only** (optional) — SQL Editor: `delete from public.admin_audit_log where id = 1;` → error `admin_audit_log is append-only`.
+- [x] **A. Audit table** (do this **before** B) — Supabase → **prod** project (the one in admin-api's `SUPABASE_URL`) → *SQL Editor* → paste `brokenomore-web/admin-api/sql/001_admin_audit_log.sql` → *Run*. Expect *Success, no rows*; *Table Editor* shows `admin_audit_log` (empty, RLS enabled).
+- [x] **B. Deploy** — commit + push `brokenomore-web` `main`. It touches `admin-api/**`, so Cloud Build `admin-api-main` runs (revision `admin-api-00003-…`) **and** Vercel deploys the website.
+- [x] **C. Sidebar** — `/admin/dashboard` shows sign-ups only; sidebar has *Advanced analytics* under *Dashboard*, highlighted on its page; content pages show the same sidebar.
+- [x] **D. App usage** (Staging, 30 days) — cards match Step 8 J (`wau 12`, `mau 12` then); DAU points on 2026-12-05 and 2026-12-07; heatmap filled; Top features led by *Bills & subscriptions* / *Gifts*. 7/30/90 and Zero/≤ 5 reload; Refresh works.
+- [x] **E. Production** — one red banner (prod dataset not created until Step 11); Explorer search still works (it reads Supabase), user detail shows "No feature use".
+- [x] **F. Most active users** — *Show most active users* (Staging) lists the test accounts (ids, "No production account"); the access log gains a *Listed active users* row.
+- [x] **G. User detail** — open one → stats, daily bars and feature table match its BigQuery rows; access log gains *Viewed user* with that id.
+- [x] **H. Fail closed** (optional; skipped, the table already existed) — the audit table is the only gate: if A was skipped, opening a user shows "The audit log could not be written…" and no data.
+- [x] **I. Append-only** (optional) — SQL Editor: `delete from public.admin_audit_log where id = 1;` → error `admin_audit_log is append-only`.
+
+
+### Step 10 — Privacy
+Three parts, one at a time: **part 1** = account-deletion purge job; **part 2** = Privacy Policy (`brokenomore-web/app/privacy`); **part 3** = Play Console Data Safety + App Store privacy answers.
+
+#### Part 1 — account-deletion purge job (code written 2026-12-08)
+**Current deletion flow (traced 2026-12-08):** the app calls `SupabaseProfileApi.deleteAccount()` → RPC `delete_user_account(p_user_id)` (migration 106, `SECURITY DEFINER`): deletes or hands off the user's Supabase rows, then `DELETE FROM auth.users`. The website's `/delete-account` page is an email request; staff then delete the user in Supabase. Neither touched BigQuery.
+
+| File (this repo) | What it does |
+| :-- | :-- |
+| `database_migrations/120_analytics_deletion_queue.sql` (+ `_rollback`) | Table `public.analytics_deletion_queue` (`user_id` PK, `deleted_at`, `purged_at`, `attempts`, `last_error`, `result`; RLS on, service_role only) and an `AFTER DELETE` trigger on `auth.users` that queues the id (skips the deleted-user sentinel). If the insert failed, the account deletion would fail too (no silent gaps). |
+| `analytics_purge/src/sql.js` | Pure SQL: one BigQuery transaction per batch (`@ids`): `app_events` rows with those `user_id`s + signed-out rows (`user_id IS NULL`) from the same `anonymous_id`s; `daily_user_feature_usage`; `daily_user_ids` (user id or those anonymous ids). Aggregates kept. Dataset name allowlisted (`analytics` / `analytics_staging`). Plus a read-only count version for dry runs. |
+| `analytics_purge/src/main.js` | Cloud Run Job: reads up to 200 queue rows with `purged_at IS NULL` and `deleted_at` older than `PURGE_DELAY_HOURS` (48, min 2) via Supabase REST (service_role), runs the transaction (10 GB billing cap), stores `purged_at` + `result` (`job_id`, deleted rows per table). On error: `attempts + 1`, `last_error`, exit 1 (Cloud Run retries once; next day's run retries again). `DRY_RUN=1` only counts. |
+| `analytics_purge/test/sql.test.js` | 4 unit tests (`npm test`): dataset allowlist, 3 deletes in one transaction, aggregates untouched, dry run read-only. |
+| `analytics_purge/deploy.sh`, `Dockerfile` | Cloud Shell: `setup` / `secret` / `preflight` / `deploy` / `dry-run` / `run` / `schedule` / `logs`. `TARGET=prod` for Step 11. |
+| `analytics/sql/08_grant_purge_sa_staging.sql` | `roles/bigquery.dataEditor` on `analytics_staging` for `analytics-purge@…`. |
+
+Not covered: users deleted **before** migration 120 runs (no record of their ids). Staging test accounts only; T9 didn't delete an account.
+
+**Checklist (staging):**
+- [ ] **A. Migration** — **staging** Supabase (`iienpmspigqoweqymfku`) → *SQL Editor* → run `database_migrations/120_analytics_deletion_queue.sql`. Expect success; *Table Editor* shows `analytics_deletion_queue` (empty). (Prod Supabase: at Step 11, with the prod job.)
+- [ ] **B. Code in Cloud Shell** — upload a zip of this repo's `analytics/` + `analytics_purge/` folders **without `node_modules`** (or `git pull`), so `analytics_purge/` is next to `analytics/`.
+- [ ] **C. Service account** — `bash analytics_purge/deploy.sh setup` → expect `granted roles/bigquery.jobUser`.
+- [ ] **D. Dataset access** — BigQuery (Location `asia-south1`) → run `analytics/sql/08_grant_purge_sa_staging.sql`.
+- [ ] **E. Secret** — `bash analytics_purge/deploy.sh secret` → paste the **staging** Supabase `service_role` key (hidden).
+- [ ] **F. Preflight** — `bash analytics_purge/deploy.sh preflight` → jobUser, dataset access, secret present.
+- [ ] **G. Deploy** — `bash analytics_purge/deploy.sh deploy` (first run creates an Artifact Registry repo if asked: answer Y).
+- [ ] **H. Dry run, empty queue** — `bash analytics_purge/deploy.sh dry-run` → log `nothing to purge` (proves Supabase + BigQuery access).
+- [ ] **I. Real deletion test** — staging build: sign up a throwaway account → use 2–3 features → Home (flush) → Settings → Account → delete account. Then:
+  - Supabase staging SQL: `select * from analytics_deletion_queue;` → 1 row, `purged_at` null. Copy `user_id`.
+  - BigQuery: `SELECT COUNT(*) FROM analytics_staging.app_events WHERE DATE(timestamp) >= DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY) AND user_id = '<id>';` → > 0.
+  - After ≥ 2 h: `deploy.sh dry-run` → counts for `app_events` (and rollup tables after the next 3-h rollup).
+  - After ≥ 48 h: `deploy.sh run` (or wait for the schedule) → log `purged` with counts; queue row has `purged_at` + `result`; the BigQuery count above = 0, also in `daily_user_feature_usage` / `daily_user_ids`.
+- [ ] **J. Schedule** — `bash analytics_purge/deploy.sh schedule` → `Scheduled analytics-purge-staging-daily: daily 04:30 IST`. Next day: `deploy.sh logs` shows a run.
 
 ---
 
@@ -1383,7 +1420,7 @@ ORDER BY r.category, r.display_name;
 4. **Disclosure:**
    - Update the Privacy Policy to describe in-app usage analytics (what is collected, purpose, retention).
    - Update the **Play Console Data Safety** form under *App activity → App interactions* (and the iOS App Privacy section).
-5. **Account deletion:** when a user deletes their account, run a purge job (triggered by the existing account-deletion flow):
+5. **Account deletion:** when a user deletes their account, a purge job removes their analytics rows (implemented in Step 10 part 1: `auth.users` delete trigger → `analytics_deletion_queue` → daily Cloud Run Job `analytics-purge-<env>`, 48 h after deletion; it also removes the same installs' signed-out rows). The original sketch:
    ```sql
    DELETE FROM `analytics.app_events`
    WHERE user_id = @user_id
@@ -1426,6 +1463,6 @@ ORDER BY r.category, r.display_name;
 ### Phase 3: Rollups, API & Dashboard
 - [ ] Create rollup tables and Scheduled Queries (every 3 hours, dedupe on `event_id`, IST days, 3-day rebuild window).
 - [ ] Create `admin-api` read-only service account; add `/admin/analytics/*` endpoints with `maximumBytesBilled`.
-- [ ] Build Engagement Overview, Heatmap, Feature Leaderboard, Unused Features, and User Activity Explorer (with access audit log) in Next.js `/admin`.
-- [ ] Wire the account-deletion purge job into the existing account-deletion flow.
+- [x] Build Engagement Overview, Heatmap, Feature Leaderboard, Unused Features, and User Activity Explorer (with access audit log) in Next.js `/admin`. *(Step 9, 2026-12-08, on `/admin/analytics`)*
+- [ ] Wire the account-deletion purge job into the existing account-deletion flow. *(Step 10 part 1: code written 2026-12-08; staging setup pending)*
 - [ ] After 2–4 weeks of real traffic, revisit the Section 5.5 cost estimate and rollup frequency.
