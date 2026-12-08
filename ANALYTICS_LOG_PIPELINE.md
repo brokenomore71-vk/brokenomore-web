@@ -1,6 +1,6 @@
 # Application Analytics & Log Pipeline Plan (`AppLogger` → Ingest Service → BigQuery → Admin Dashboard)
 
-> **Copy note:** the master copy of this file lives in the app repo (`broke_no_more`, branch `staging_phase2_2.0.3`). This copy in `brokenomore-web` was synced on 2026-12-08 after Step 8. Relative links (`analytics/…`, `lib/…`, `analytics_ingest/…`) point into the app repo; `admin-api/…` paths are in this repo. Edit the master and copy it here, not the other way round.
+> **Copy note:** the master copy of this file lives in the app repo (`broke_no_more`, branch `staging_phase2_2.0.3`). This copy in `brokenomore-web` was synced on 2026-12-08 after Step 9 part 1 (code). Relative links (`analytics/…`, `lib/…`, `analytics_ingest/…`) point into the app repo; `admin-api/…` paths are in this repo. Edit the master and copy it here, not the other way round.
 
 This document defines the end-to-end architecture, event contract, ingestion pipeline, BigQuery schema, and dashboard analytics for tracking live application usage across the **Flutter mobile app**, a dedicated **analytics ingest service on GCP**, **admin-api**, and the **Next.js Admin Dashboard**.
 
@@ -17,6 +17,7 @@ This section is the living status of the rollout. **Update it at the end of ever
 ### ⏩ RESUME HERE (status 2026-12-08)
 - **Steps 1–7 complete, committed, and pushed on `staging_phase2_2.0.3`** (latest `da625699`; staging deployed). `05_create_rollups_staging.sql` and `06_rollup_3day_staging.sql` are run and scheduled (`analytics_staging_rollup_3h`, `asia-south1`).
 - **Step 8 done 2026-12-08:** admin-api on Cloud Run (`https://admin-api-448142641323.asia-south1.run.app`, runs as `admin-api-analytics`, no key; org policy blocks SA keys). Render deleted. Vercel build now uses the Cloud Run URL (verified in the live JS). Auto-deploy: Cloud Build trigger `admin-api-main` (global) on push to `brokenomore-web` `main` touching `admin-api/**`. Committed + pushed: `brokenomore-web` `67f6662`, this repo `937e54c3`. First auto-deploy confirmed (checklist O). **Next: Step 9** (admin dashboard analytics UI + User Activity Explorer audit table).
+- **Step 9 part 1 code written 2026-12-08 (not committed yet):** "App usage" section on `/admin/dashboard` in `brokenomore-web` (`app/admin/dashboard/analytics.tsx`): engagement cards, DAU chart, heatmap, feature leaderboard, unused/cold features; `env` toggle defaults to **staging**. Lint + typecheck clean; layout checked with mock data only (localhost can't call admin-api: CORS allows brokenomore.in only). **Next:** commit + push `brokenomore-web` `main` (Vercel deploys) → run the Step 9 part 1 checklist on the live `/admin/dashboard` → then **part 2** (User Activity Explorer + audit table).
 - **How testing works:** the user runs the module's steps on a staging build (`flutter run --dart-define-from-file=env/staging.json`), presses Home to flush, runs the module's BigQuery query (location asia-south1) and pastes the result. Check the expected rows from the module's Events table, one session, `has_user = true`, and no personal data. Then tick the module in the test plan and give the next module's steps and query (T6 filter is in the test plan table).
 - **Open points:**
   1. T2: auto-pay showed `autopay_on`/`autopay_off` twice within 2 s. Ask the user whether they toggled 4 times; if not, check for a double fire in `bill_detail.dart` `_toggleAutoPay`.
@@ -53,7 +54,7 @@ This section is the living status of the rollout. **Update it at the end of ever
 | 6 | Instrument feature modules **one per sub-step** (route names + `track()` calls + that module's `print()` cleanup). Verify Razorpay / Digio round-trip = one session | App | ✅ Done 2026-12-07 — all modules (6a–6i) & device tests (T1–T11) passed; ready to commit |
 | 7 | Rollup tables + scheduled queries (every 3 h, dedupe, IST, 3-day rebuild) | SQL + Console | ✅ Done 2026-12-08 (`analytics_staging`, 3-h schedule active) |
 | 8 | `admin-api` read-only SA + `/admin/analytics/*` endpoints (admin-api → Cloud Run) | Other repo + Cloud Shell | ✅ Done 2026-12-08 (Cloud Run live, 5 endpoints 200 on staging, Render deleted, auto-deploy on push to `main`) |
-| 9 | Admin dashboard sections + User Activity Explorer audit log | Other repo | ⬜ |
+| 9 | Admin dashboard sections + User Activity Explorer audit log | Other repo | 🟡 Part 1 (cards + charts) written 2026-12-08, awaiting live check; part 2 (Explorer + audit table) next |
 | 10 | Privacy: account-deletion purge job, Privacy Policy, Play Data Safety / iOS privacy | Backend + stores | ⬜ |
 | 11 | Prod cutover: `analytics` dataset, prod `analytics-ingest`, Kong `/ingest/*` route, alerts | Console + Cloud Shell | ⬜ |
 
@@ -846,6 +847,36 @@ Endpoint details (beyond Section 6.1):
   - Configuration: **Cloud Build configuration file** → location *Repository* → `admin-api/cloudbuild.yaml`.
   - Service account: `admin-api-deployer@brokenomore-504006.iam.gserviceaccount.com` → *Create*.
 - [x] **O. First run** (2026-12-08: trigger build green, revision `admin-api-00002` serving, `/admin` loads) — commit + push `brokenomore-web` to `main` (it changes `admin-api/**`, so the trigger fires) → Cloud Build → *History* shows the build green → Cloud Run → `admin-api` → *Revisions* shows `admin-api-00002-…` → `bash admin-api/deploy.sh test` passes again.
+
+### Step 9 — Admin dashboard analytics UI (website repo)
+Done in two parts, one at a time: **part 1** = analytics cards and charts (Section 6.3 items 1–4); **part 2** = User Activity Explorer + audit table (item 5).
+
+#### Part 1 — cards and charts (code written 2026-12-08)
+No admin-api change: the page only calls the 4 aggregate endpoints from Step 8.
+
+| File (`brokenomore-web`) | What it does |
+| :-- | :-- |
+| `app/admin/dashboard/analytics.tsx` (new) | "App usage" section. Controls in one row: **Staging / Production** (default **staging**, sent as `env=`; the API itself still defaults to prod) and **7 / 30 / 90 days** (`days=`). Calls `overview`, `heatmap`, `features`, `features/unused` in parallel; each card shows its own error; if all four fail with the same message (e.g. prod dataset missing until Step 11 → `503`) one banner with *Try again* replaces the cards. `401`/`403` signs the admin out (same as the rest of the page). |
+| `app/admin/dashboard/page.tsx` | Renders the section under the existing sign-up cards; the top *Refresh* button also reloads it. |
+
+What each part shows:
+- **Engagement cards:** Active today (`dau_today`, users + guest installs), Weekly active (`wau`, fixed 7 d), Monthly active (`mau`, fixed 30 d), Stickiness (`stickiness` %), Avg session (`avg_session_seconds`, with median ≈ `median_session_seconds_approx` for the chosen period).
+- **Daily active users:** area chart of `daily[].dau` (zero-filled days included); tooltip adds signed-in users and sessions; subtitle gives total sessions and the peak day.
+- **When people use the app:** 7×24 IST heatmap of `sessions` (Mon–Sun rows), one hue in 5 steps + empty track, legend Less→More; hovering a cell shows sessions and active users for that hour. Scrolls sideways inside its card on phones.
+- **Top features:** top 5 by `uses` (*Show all* expands), bar per feature, distinct signed-in `unique_users`, `change_pct` vs the previous period (*new* when the previous period had none).
+- **Unused features:** active registry features with 0 uses; toggle **≤ 5** switches to cold features (`max_uses=5`).
+
+Numbers can lag by up to 3 h (rollup schedule) plus 10 min (admin-api cache); "Active today" can read low early in the day.
+
+**Checklist (live, after pushing `brokenomore-web` `main` → Vercel deploy):**
+- [ ] **A. Deploy** — commit + push `brokenomore-web` to `main`; Vercel build green. (admin-api is unchanged, so the Cloud Build trigger doesn't fire.)
+- [ ] **B. Staging numbers** — sign in at `/admin` → *Dashboard* → scroll to **App usage** (Staging, 30 days). Cards match `deploy.sh check` / Step 8 J (`wau 12`, `mau 12` at the time); DAU chart has points on 2026-12-05 and 2026-12-07; heatmap has filled cells; Top features starts with `bills_subscriptions` / `gifts`.
+- [ ] **C. Controls** — 7 / 30 / 90 days reload all cards; Zero / ≤ 5 changes the unused list; Refresh reloads.
+- [ ] **D. Production** — switch to *Production*: one red banner (prod dataset not created until Step 11); switching back to Staging restores the cards.
+- [ ] **E. Phone** — narrow window: cards stack, heatmap scrolls inside its card, no page-wide sideways scroll.
+
+#### Part 2 — User Activity Explorer + audit table (next)
+Not started. Replaces the `audit: analytics_user_view` log line from Step 8 with a stored audit table, adds the Explorer UI (search a user → per-feature usage, daily chart, profile from Supabase at request time) and an audit list for admins.
 
 ---
 

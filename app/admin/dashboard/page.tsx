@@ -24,6 +24,7 @@ import {
 } from '@tabler/icons-react';
 import { adminGet, adminSupabase, AdminApiError, isAdminSession } from '@/lib/admin/client';
 import { C, GrowthLine, Ring, SignupBars, type DayPoint } from './charts';
+import AppUsage from './analytics';
 
 type Overview = { total: number; today: number; last7: number; prev7: number; last30: number };
 type Signups = { days: DayPoint[]; before: number };
@@ -113,6 +114,7 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [usersLoading, setUsersLoading] = useState(true);
   const [error, setError] = useState('');
+  const [usageKey, setUsageKey] = useState(0);
   const usersReq = useRef(0);
 
   const signOut = useCallback(async () => {
@@ -189,6 +191,7 @@ export default function AdminDashboard() {
   const refresh = () => {
     loadStats();
     loadUsers();
+    setUsageKey((k) => k + 1);
   };
 
   // Chart data
@@ -572,6 +575,8 @@ export default function AdminDashboard() {
             </dl>
           </Card>
         </div>
+
+        <AppUsage reloadKey={usageKey} onAuthError={signOut} />
       </div>
     </div>
   );
