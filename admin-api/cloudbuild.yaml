@@ -1,0 +1,30 @@
+# admin-api/cloudbuild.yaml — run by the Cloud Build trigger `admin-api-main` on every push to
+# `main` that changes admin-api/** (website-only pushes don't trigger it).
+# Builds ONLY the admin-api/ folder, pushes the image, and points the existing Cloud Run service
+# at it. `gcloud run deploy --image` changes nothing else: service account, env vars, the
+# Supabase secret, scaling and ingress stay as set by `bash admin-api/deploy.sh deploy`.
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '-t', '${_IMAGE}:${SHORT_SHA}', '-t', '${_IMAGE}:latest', 'admin-api']
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ['push', '--all-tags', '${_IMAGE}']
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ['run', 'deploy', '${_SERVICE}', '--image=${_IMAGE}:${SHORT_SHA}', '--region=${_REGION}', '--quiet']
+
+substitutions:
+  _SERVICE: admin-api
+  _REGION: asia-south1
+  # Artifact Registry repo created by the first `gcloud run deploy --source`.
+  _IMAGE: asia-south1-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/admin-api
+
+options:
+  dynamicSubstitutions: true
+  logging: CLOUD_LOGGING_ONLY # required when the trigger runs as its own service account
+
+timeout: 900s

@@ -10,9 +10,11 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch --env-file=.env src/server.js"
+    "dev": "node --watch --env-file=.env src/server.js",
+    "check:analytics": "node scripts/check-analytics.js"
   },
   "dependencies": {
+    "@google-cloud/bigquery": "^8.3.1",
     "@supabase/supabase-js": "^2.86.2",
     "cors": "^2.8.5",
     "express": "^5.1.0"

@@ -4,7 +4,7 @@ import { adminRouter } from './routes/admin.js';
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1); // Render sits in front of us
+app.set('trust proxy', 1); // Cloud Run's front end sits in front of us
 
 // Only the website may call this API from a browser. Comma-separated list, e.g.
 // ALLOWED_ORIGINS=https://brokenomore.in,https://www.brokenomore.in
@@ -27,7 +27,7 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Render's health check
+// Health check (no auth)
 app.get('/health', (_req, res) => res.json({ ok: true }));
 
 app.use('/admin', adminRouter);

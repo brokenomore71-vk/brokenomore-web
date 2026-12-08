@@ -28,7 +28,7 @@ export class AdminApiError extends Error {
   }
 }
 
-/** GET from the admin backend on Render with the admin's access token. */
+/** GET from the admin backend (Cloud Run) with the admin's access token. */
 export async function adminGet<T>(path: string): Promise<T> {
   const { data } = await adminSupabase.auth.getSession();
   const token = data.session?.access_token;
@@ -41,8 +41,8 @@ export async function adminGet<T>(path: string): Promise<T> {
       cache: 'no-store',
     });
   } catch {
-    // Render's free tier sleeps when idle; the first request can take ~30-50s or fail.
-    throw new AdminApiError('Could not reach the admin server. It may be waking up, so try again in a moment.', 0);
+    // Network error, or the server is down or restarting.
+    throw new AdminApiError('Could not reach the admin server. Try again in a moment.', 0);
   }
 
   const body = await res.json().catch(() => ({}));

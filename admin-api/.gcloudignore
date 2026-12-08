@@ -1,0 +1,7 @@
+# Upload only what the Docker build needs (gcloud ignores .gitignore when this file exists).
+# .env holds the Supabase service-role key: never upload it.
+node_modules/
+scripts/
+.env
+.env.*
+*.md

@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { supabase } from '../supabase.js';
 import { requireAdmin } from '../auth.js';
+import { analyticsRouter } from './analytics.js';
 
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
+adminRouter.use('/analytics', analyticsRouter);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Days are counted in India time (IST, UTC+5:30, no daylight saving).
