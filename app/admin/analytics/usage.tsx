@@ -32,6 +32,19 @@ type Feature = {
   change_pct: number | null;
 };
 type Unused = { features: { feature: string; display_name: string | null; category: string | null; uses: number }[] };
+type FunnelStep = { step: number; label: string; users: number; events: number };
+type FeatureFunnel = {
+  feature: string;
+  display_name: string;
+  entered_users: number;
+  completed_users: number;
+  completion_pct: number | null;
+  dropoff_pct: number | null;
+  biggest_dropoff: { from: string; to: string; lost: number; pct: number } | null;
+  steps: FunnelStep[];
+  outcomes: { outcome: string; count: number }[];
+  errors: number;
+};
 
 type Slot<T> = { data: T | null; error: string };
 const empty = { data: null, error: '' };
@@ -58,13 +71,6 @@ function isCoreFeature(f: { feature: string; category: string | null }) {
   if (NON_CORE_FEATURES.has(f.feature)) return false;
   if (f.category && NON_CORE_CATEGORIES.has(f.category.toLowerCase())) return false;
   return true;
-}
-
-function formatCategory(cat: string | null) {
-  if (!cat) return 'General';
-  return cat
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 const hourLabel = (h: number) => `${String(h).padStart(2, '0')}:00`;
@@ -296,27 +302,31 @@ function Change({ f }: { f: Feature }) {
   );
 }
 
-type CategoryGroup = {
-  key: string;
-  label: string;
-  features: Feature[];
+type FeatureCardItem = {
+  feature: string;
+  display_name: string;
   uses: number;
-  prevUses: number;
-  changePct: number | null;
-  activeCount: number;
-  sharePct: number;
+  unique_users: number;
+  change_pct: number | null;
+  funnel: FeatureFunnel | null;
 };
 
-function CategoryFeatureCard({
-  group,
+function FeatureFunnelCard({
+  item,
   expanded,
   onToggle,
 }: {
-  group: CategoryGroup;
+  item: FeatureCardItem;
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const up = (group.changePct ?? 0) >= 0;
+  const f = item.funnel;
+  const entered = f?.entered_users ?? item.unique_users;
+  const completed = f?.completed_users ?? 0;
+  const compPct = f?.completion_pct ?? null;
+  const dropPct = f?.dropoff_pct ?? null;
+  const steps = f?.steps ?? [];
+  const stepBase = Math.max(1, entered, ...steps.map((s) => s.users));
 
   return (
     <Card className="flex flex-col !p-5">
@@ -328,23 +338,25 @@ function CategoryFeatureCard({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h4 className="truncate text-base font-semibold text-white">{group.label}</h4>
+            <h4 className="truncate text-base font-semibold text-white" title={item.display_name}>
+              {item.display_name}
+            </h4>
             <p className="mt-0.5 text-xs tabular-nums text-[#8b8b94]">
-              {group.activeCount} / {group.features.length} {group.features.length === 1 ? 'feature' : 'features'} active
+              {compactCount(entered)} {entered === 1 ? 'user' : 'users'} · {compactCount(item.uses)} {item.uses === 1 ? 'use' : 'uses'}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {group.changePct !== null && (
-              <span
-                title="Change vs the previous period"
-                className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
-                  up ? 'bg-[#86efac]/10 text-[#86efac]' : 'bg-[#fca5a5]/10 text-[#fca5a5]'
-                }`}
-              >
-                {up ? '+' : ''}
-                {group.changePct}%
-              </span>
-            )}
+            <Change
+              f={{
+                feature: item.feature,
+                display_name: item.display_name,
+                category: null,
+                uses: item.uses,
+                prev_uses: 0,
+                unique_users: item.unique_users,
+                change_pct: item.change_pct,
+              }}
+            />
             <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.05] text-[#a1a1aa]">
               {expanded ? <IconChevronUp size={15} /> : <IconChevronDown size={15} />}
             </span>
@@ -352,89 +364,122 @@ function CategoryFeatureCard({
         </div>
 
         <div className="mt-4 flex items-baseline justify-between gap-2">
-          <p className="text-2xl font-bold tracking-tight tabular-nums text-white" title={`${nf.format(group.uses)} total uses`}>
-            {compactCount(group.uses)}
-            <span className="ml-1.5 text-xs font-normal text-[#8b8b94]">{group.uses === 1 ? 'use' : 'uses'}</span>
-          </p>
-          <span className="text-xs font-medium tabular-nums text-[#a9a2ff]">{group.sharePct}% of all core usage</span>
+          {compPct !== null ? (
+            <>
+              <p className="text-2xl font-bold tracking-tight tabular-nums text-white">
+                {compPct}%
+                <span className="ml-1.5 text-xs font-normal text-[#8b8b94]">completed</span>
+              </p>
+              <span className="text-xs font-medium tabular-nums text-[#E9875A]">{dropPct}% left mid-way</span>
+            </>
+          ) : (
+            <>
+              <p className="text-2xl font-bold tracking-tight tabular-nums text-[#7b7b84]">–</p>
+              <span className="text-xs text-[#7b7b84]">No funnel activity yet</span>
+            </>
+          )}
         </div>
 
         <div
           role="progressbar"
-          aria-valuenow={group.sharePct}
+          aria-valuenow={compPct ?? 0}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`${group.label} share of all core usage: ${group.sharePct}%`}
-          className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+          aria-label={`${item.display_name} completion rate: ${compPct ?? 0}%`}
+          className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
         >
-          <div
-            className="h-full rounded-full transition-all"
-            style={{
-              width: `${group.sharePct}%`,
-              minWidth: group.uses > 0 ? '4px' : undefined,
-              background: C.violet,
-            }}
-          />
+          {compPct !== null && entered > 0 && (
+            <>
+              <div
+                className="h-full bg-[#86efac] transition-all"
+                style={{ width: `${compPct}%`, minWidth: completed > 0 ? '4px' : undefined }}
+              />
+              {dropPct !== null && dropPct > 0 && (
+                <div className="h-full transition-all" style={{ width: `${dropPct}%`, background: C.orange }} />
+              )}
+            </>
+          )}
         </div>
       </button>
 
       {expanded && (
         <div className="mt-4 border-t border-white/[0.06] pt-3.5">
-          <div className="mb-2.5 grid grid-cols-[minmax(0,1fr)_3rem_3rem_3.25rem] items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-[#7b7b84]">
-            <span>Feature</span>
-            <span className="text-right">Uses</span>
-            <span className="truncate text-right" title={`Share of ${group.label} uses`}>
-              % {group.label}
-            </span>
-            <span className="text-right">Trend</span>
-          </div>
+          {steps.length === 0 ? (
+            <p className="py-3 text-xs text-[#8b8b94]">No step-by-step events recorded in this period.</p>
+          ) : (
+            <>
+              <div className="mb-2.5 grid grid-cols-[minmax(0,1fr)_3rem_3rem_3.75rem] items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-[#7b7b84]">
+                <span>Funnel step</span>
+                <span className="text-right">Users</span>
+                <span className="text-right">Kept</span>
+                <span className="text-right">Drop-off</span>
+              </div>
 
-          <ul className="space-y-3.5">
-            {group.features.map((f) => {
-              const catShare = group.uses > 0 ? Math.round((f.uses / group.uses) * 100) : 0;
-              return (
-                <li key={f.feature}>
-                  <div className="grid grid-cols-[minmax(0,1fr)_3rem_3rem_3.25rem] items-start gap-2 text-[13px]">
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-[#f4f4f5]" title={f.display_name}>
-                        {f.display_name}
-                      </p>
-                      <p className="mt-0.5 text-[11px] tabular-nums text-[#8b8b94]">
-                        {compactCount(f.unique_users)} {f.unique_users === 1 ? 'user' : 'users'}
-                      </p>
-                    </div>
-                    <span className="text-right font-medium tabular-nums text-[#e4e4e7]" title={`${nf.format(f.uses)} uses`}>
-                      {compactCount(f.uses)}
-                    </span>
-                    <span className="text-right text-xs tabular-nums text-[#a1a1aa]" title={`${catShare}% of ${group.label} uses`}>
-                      {catShare}%
-                    </span>
-                    <div className="flex justify-end pt-0.5">
-                      <Change f={f} />
-                    </div>
-                  </div>
+              <ul className="space-y-3">
+                {steps.map((s, idx) => {
+                  const keptPct = entered > 0 ? Math.min(100, Math.round((s.users / stepBase) * 100)) : 0;
+                  const prevUsers = idx > 0 ? steps[idx - 1].users : null;
+                  const stepDrop = prevUsers && prevUsers > s.users ? Math.round(((prevUsers - s.users) / prevUsers) * 100) : null;
+                  return (
+                    <li key={s.step}>
+                      <div className="grid grid-cols-[minmax(0,1fr)_3rem_3rem_3.75rem] items-center gap-2 text-[13px]">
+                        <span className="min-w-0 truncate text-[#f4f4f5]" title={s.label}>
+                          {idx + 1}. {s.label}
+                        </span>
+                        <span className="text-right font-medium tabular-nums text-[#e4e4e7]" title={`${nf.format(s.users)} users · ${nf.format(s.events)} events`}>
+                          {compactCount(s.users)}
+                        </span>
+                        <span className="text-right text-xs tabular-nums text-[#a1a1aa]">{keptPct}%</span>
+                        <span className="text-right text-[11px] font-medium tabular-nums">
+                          {stepDrop !== null ? <span className="text-[#fca5a5]">-{stepDrop}%</span> : <span className="text-[#7b7b84]">–</span>}
+                        </span>
+                      </div>
 
-                  <div
-                    role="progressbar"
-                    aria-valuenow={catShare}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-label={`${f.display_name}: ${catShare}% of ${group.label} uses`}
-                    className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
-                  >
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${catShare}%`,
-                        minWidth: f.uses > 0 ? '4px' : undefined,
-                        background: C.orange,
-                      }}
-                    />
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                      <div
+                        role="progressbar"
+                        aria-valuenow={keptPct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-label={`${s.label}: ${keptPct}% of entered users`}
+                        className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+                      >
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${keptPct}%`,
+                            minWidth: s.users > 0 ? '4px' : undefined,
+                            background: idx === steps.length - 1 ? '#86efac' : C.violet,
+                          }}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {f?.biggest_dropoff && (
+                <p className="mt-3.5 rounded-xl bg-[#1C1C20] px-3 py-2 text-[11px] text-[#d4d4d8]">
+                  Biggest drop-off: <span className="font-medium text-[#fca5a5]">{f.biggest_dropoff.pct}% left</span> ({nf.format(f.biggest_dropoff.lost)}{' '}
+                  {f.biggest_dropoff.lost === 1 ? 'user' : 'users'}) between {f.biggest_dropoff.from} → {f.biggest_dropoff.to}.
+                </p>
+              )}
+
+              {((f?.outcomes.length ?? 0) > 0 || (f?.errors ?? 0) > 0) && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {f?.outcomes.map((o) => (
+                    <span key={o.outcome} className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] tabular-nums text-[#a1a1aa]">
+                      {o.outcome}: {nf.format(o.count)}
+                    </span>
+                  ))}
+                  {f && f.errors > 0 && (
+                    <span className="rounded-full bg-[#EF4444]/15 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#fca5a5]">
+                      {nf.format(f.errors)} {f.errors === 1 ? 'error' : 'errors'}
+                    </span>
+                  )}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
     </Card>
@@ -626,12 +671,13 @@ export default function AppUsage({
 }) {
   const [activeWin, setActiveWin] = useState<'today' | '7d' | '30d'>('today');
   const [dauMode, setDauMode] = useState<'users' | 'sessions'>('users');
-  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
+  const [expandedFeats, setExpandedFeats] = useState<Record<string, boolean>>({});
 
   const [overview, setOverview] = useState<Slot<Overview>>(empty);
   const [heatmap, setHeatmap] = useState<Slot<Heatmap>>(empty);
   const [features, setFeatures] = useState<Slot<Feature[]>>(empty);
   const [unused, setUnused] = useState<Slot<Unused['features']>>(empty);
+  const [funnels, setFunnels] = useState<Slot<FeatureFunnel[]>>(empty);
   const [retry, setRetry] = useState(0);
   // The request on screen vs the one wanted: they differ while a reload is in flight.
   const wanted = `${env}|${range}|${reloadKey}|${retry}`;
@@ -645,9 +691,10 @@ export default function AppUsage({
       adminGet<Heatmap>(`/admin/analytics/heatmap?${q}`),
       adminGet<{ features: Feature[] }>(`/admin/analytics/features?${q}`),
       adminGet<Unused>(`/admin/analytics/features/unused?${q}&max_uses=0`),
-    ]).then(([o, h, f, u]) => {
+      adminGet<{ features: FeatureFunnel[] }>(`/admin/analytics/feature-funnels?${q}`),
+    ]).then(([o, h, f, u, fn]) => {
       if (cancelled) return;
-      const auth = [o, h, f, u].some((r) => r.status === 'rejected' && r.reason instanceof AdminApiError && [401, 403].includes(r.reason.status));
+      const auth = [o, h, f, u, fn].some((r) => r.status === 'rejected' && r.reason instanceof AdminApiError && [401, 403].includes(r.reason.status));
       if (auth) return onAuthError();
       const err = (r: PromiseSettledResult<unknown>) =>
         r.status === 'rejected' ? (r.reason instanceof Error ? r.reason.message : 'Could not load') : '';
@@ -655,6 +702,7 @@ export default function AppUsage({
       setHeatmap({ data: h.status === 'fulfilled' ? h.value : null, error: err(h) });
       setFeatures({ data: f.status === 'fulfilled' ? f.value.features : null, error: err(f) });
       setUnused({ data: u.status === 'fulfilled' ? u.value.features : null, error: err(u) });
+      setFunnels({ data: fn.status === 'fulfilled' ? fn.value.features : null, error: '' });
       setShown(wanted);
     });
     return () => {
@@ -708,15 +756,15 @@ export default function AppUsage({
     };
   }, [heatmap.data]);
 
-  const { categoryGroups, coreAdoption } = useMemo(() => {
-    if (!features.data) return { categoryGroups: null, coreAdoption: null };
-    const map = new Map<string, Feature>();
+  const { featureCards, coreAdoption } = useMemo(() => {
+    if (!features.data) return { featureCards: null, coreAdoption: null };
+    const featMap = new Map<string, Feature>();
     for (const f of features.data) {
-      if (isCoreFeature(f)) map.set(f.feature, f);
+      if (isCoreFeature(f)) featMap.set(f.feature, f);
     }
     for (const u of unused.data ?? []) {
-      if (isCoreFeature(u) && !map.has(u.feature)) {
-        map.set(u.feature, {
+      if (isCoreFeature(u) && !featMap.has(u.feature)) {
+        featMap.set(u.feature, {
           feature: u.feature,
           display_name: u.display_name || u.feature,
           category: u.category,
@@ -727,51 +775,55 @@ export default function AppUsage({
         });
       }
     }
-    const allCore = [...map.values()];
-    const totalCoreUses = allCore.reduce((s, f) => s + f.uses, 0);
-    const activeCore = allCore.filter((f) => f.uses > 0).length;
 
-    const byCat = new Map<string, Feature[]>();
-    for (const f of allCore) {
-      const key = (f.category || 'general').toLowerCase();
-      const list = byCat.get(key) ?? [];
-      list.push(f);
-      byCat.set(key, list);
+    const funnelMap = new Map<string, FeatureFunnel>();
+    for (const fn of funnels.data ?? []) funnelMap.set(fn.feature, fn);
+
+    const items: FeatureCardItem[] = [];
+    // Include all funnelled features first (so every core product feature has its own card)
+    const seen = new Set<string>();
+    for (const fn of funnels.data ?? []) {
+      seen.add(fn.feature);
+      const stat = featMap.get(fn.feature);
+      items.push({
+        feature: fn.feature,
+        display_name: fn.display_name || stat?.display_name || fn.feature,
+        uses: stat?.uses ?? fn.steps.reduce((m, s) => Math.max(m, s.events), 0),
+        unique_users: stat?.unique_users ?? fn.entered_users,
+        change_pct: stat?.change_pct ?? null,
+        funnel: fn,
+      });
+    }
+    for (const f of featMap.values()) {
+      if (seen.has(f.feature)) continue;
+      items.push({
+        feature: f.feature,
+        display_name: f.display_name,
+        uses: f.uses,
+        unique_users: f.unique_users,
+        change_pct: f.change_pct,
+        funnel: funnelMap.get(f.feature) ?? null,
+      });
     }
 
-    const groups: CategoryGroup[] = [...byCat.entries()]
-      .map(([key, list]) => {
-        const sorted = [...list].sort((a, b) => b.uses - a.uses || a.display_name.localeCompare(b.display_name));
-        const uses = sorted.reduce((s, f) => s + f.uses, 0);
-        const prevUses = sorted.reduce((s, f) => s + f.prev_uses, 0);
-        return {
-          key,
-          label: formatCategory(sorted[0]?.category ?? key),
-          features: sorted,
-          uses,
-          prevUses,
-          changePct: prevUses > 0 ? Math.round(((uses - prevUses) / prevUses) * 100) : null,
-          activeCount: sorted.filter((f) => f.uses > 0).length,
-          sharePct: totalCoreUses > 0 ? Math.round((uses / totalCoreUses) * 100) : 0,
-        };
-      })
-      .sort((a, b) => b.uses - a.uses || a.label.localeCompare(b.label));
+    items.sort((a, b) => (b.funnel?.entered_users ?? b.unique_users) - (a.funnel?.entered_users ?? a.unique_users) || b.uses - a.uses || a.display_name.localeCompare(b.display_name));
 
+    const activeCore = items.filter((i) => i.uses > 0 || (i.funnel?.entered_users ?? 0) > 0).length;
     return {
-      categoryGroups: groups,
-      coreAdoption: allCore.length
-        ? { used: activeCore, total: allCore.length, pct: Math.round((activeCore / allCore.length) * 100) }
+      featureCards: items,
+      coreAdoption: items.length
+        ? { used: activeCore, total: items.length, pct: Math.round((activeCore / items.length) * 100) }
         : null,
     };
-  }, [features.data, unused.data]);
+  }, [features.data, unused.data, funnels.data]);
 
-  const allExpanded = Boolean(categoryGroups?.length && categoryGroups.every((g) => expandedCats[g.key]));
-  const toggleAllCats = () => {
-    if (!categoryGroups) return;
+  const allExpanded = Boolean(featureCards?.length && featureCards.every((c) => expandedFeats[c.feature]));
+  const toggleAllFeats = () => {
+    if (!featureCards) return;
     const next = !allExpanded;
     const obj: Record<string, boolean> = {};
-    for (const g of categoryGroups) obj[g.key] = next;
-    setExpandedCats(obj);
+    for (const c of featureCards) obj[c.feature] = next;
+    setExpandedFeats(obj);
   };
 
   return (
@@ -967,10 +1019,10 @@ export default function AppUsage({
                   )}
                 </p>
               </div>
-              {categoryGroups && categoryGroups.length > 0 && (
+              {featureCards && featureCards.length > 0 && (
                 <button
                   type="button"
-                  onClick={toggleAllCats}
+                  onClick={toggleAllFeats}
                   className="rounded-full border border-white/10 bg-[#26262B] px-3.5 py-1.5 text-xs font-medium text-[#d4d4d8] transition hover:border-white/25 hover:text-white"
                 >
                   {allExpanded ? 'Collapse all' : 'Expand all'}
@@ -982,7 +1034,7 @@ export default function AppUsage({
               <Card className="mt-4">
                 <CardError text={features.error} />
               </Card>
-            ) : !categoryGroups ? (
+            ) : !featureCards ? (
               <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
                 {Array.from({ length: 6 }, (_, i) => (
                   <Card key={i} className="!p-5">
@@ -990,18 +1042,18 @@ export default function AppUsage({
                   </Card>
                 ))}
               </div>
-            ) : categoryGroups.length === 0 ? (
+            ) : featureCards.length === 0 ? (
               <Card className="mt-4">
                 <p className="py-10 text-center text-sm text-[#8b8b94]">No core feature activity in this period.</p>
               </Card>
             ) : (
               <div className="mt-4 grid grid-cols-1 items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
-                {categoryGroups.map((g) => (
-                  <CategoryFeatureCard
-                    key={g.key}
-                    group={g}
-                    expanded={Boolean(expandedCats[g.key])}
-                    onToggle={() => setExpandedCats((prev) => ({ ...prev, [g.key]: !prev[g.key] }))}
+                {featureCards.map((item) => (
+                  <FeatureFunnelCard
+                    key={item.feature}
+                    item={item}
+                    expanded={Boolean(expandedFeats[item.feature])}
+                    onToggle={() => setExpandedFeats((prev) => ({ ...prev, [item.feature]: !prev[item.feature] }))}
                   />
                 ))}
               </div>

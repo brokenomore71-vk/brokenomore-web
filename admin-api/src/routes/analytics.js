@@ -6,6 +6,7 @@ import {
   getHeatmap,
   getFeatures,
   getUnusedFeatures,
+  getFeatureFunnels,
   getUserActivity,
   getActiveUsers,
 } from '../analytics.js';
@@ -66,6 +67,11 @@ analyticsRouter.get('/heatmap', (req, res) => {
 analyticsRouter.get('/features', (req, res) => {
   const q = parseQuery(req, res);
   if (q) respond(req, res, 'features', () => getFeatures(q.env, q.days));
+});
+
+analyticsRouter.get('/feature-funnels', (req, res) => {
+  const q = parseQuery(req, res);
+  if (q) respond(req, res, 'feature funnels', () => getFeatureFunnels(q.env, q.days));
 });
 
 // ?max_uses= (0–1000, default 0): 0 = never used; higher = also "cold" features.
