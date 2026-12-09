@@ -4,7 +4,7 @@
 // rebuilt every 3 hours, IST days). See ANALYTICS_LOG_PIPELINE.md Sections 6.1 and 6.3.
 
 import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { IconActivity, IconArrowDownRight, IconArrowUpRight, IconArrowsMaximize, IconClock, IconFlame, IconLayoutGrid, IconUsers, IconX } from '@tabler/icons-react';
 import { adminGet, AdminApiError } from '@/lib/admin/client';
@@ -466,15 +466,23 @@ function FeatureCompletionHeader({
   );
 }
 
-function FeatureFunnelCard({ item, onOpen }: { item: FeatureCardItem; onOpen: () => void }) {
+function FeatureFunnelCard({ item, selected, onOpen }: { item: FeatureCardItem; selected: boolean; onOpen: () => void }) {
   const f = item.funnel;
   const entered = f?.entered_users ?? item.unique_users;
   const completed = f?.completed_users ?? 0;
   const compPct = f?.completion_pct ?? null;
   const dropPct = f?.dropoff_pct ?? null;
 
+  if (selected) {
+    return <div className="min-h-[156px] rounded-[24px] border border-white/[0.04] bg-[#26262B]/40" aria-hidden="true" />;
+  }
+
   return (
-    <Card className="flex flex-col border border-transparent !p-5 transition hover:border-white/15">
+    <motion.section
+      layoutId={`feature-card-${item.feature}`}
+      transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+      className="flex min-w-0 flex-col rounded-[24px] border border-transparent bg-[#26262B] p-5 transition-colors hover:border-white/15"
+    >
       <button
         type="button"
         onClick={onOpen}
@@ -494,7 +502,7 @@ function FeatureFunnelCard({ item, onOpen }: { item: FeatureCardItem; onOpen: ()
           }
         />
       </button>
-    </Card>
+    </motion.section>
   );
 }
 
@@ -528,10 +536,8 @@ function FeatureFunnelModal({ item, onClose }: { item: FeatureCardItem; onClose:
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 14 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: 10 }}
-        transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+        layoutId={`feature-card-${item.feature}`}
+        transition={{ type: 'spring', stiffness: 320, damping: 32 }}
         onClick={(e) => e.stopPropagation()}
         className="max-h-[86vh] w-full max-w-xl overflow-y-auto rounded-[24px] border border-white/10 bg-[#26262B] p-6 shadow-2xl"
       >
@@ -553,7 +559,13 @@ function FeatureFunnelModal({ item, onClose }: { item: FeatureCardItem; onClose:
           }
         />
 
-        <div className="mt-5 border-t border-white/[0.06] pt-4">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16, delay: 0.06 }}
+          className="mt-5 border-t border-white/[0.06] pt-4"
+        >
           {steps.length === 0 ? (
             <p className="py-4 text-sm text-[#8b8b94]">No step-by-step events recorded in this period.</p>
           ) : (
@@ -644,7 +656,7 @@ function FeatureFunnelModal({ item, onClose }: { item: FeatureCardItem; onClose:
               )}
             </>
           )}
-        </div>
+        </motion.div>
       </motion.div>
     </motion.div>
   );
@@ -1161,56 +1173,62 @@ export default function AppUsage({
             </Card>
           </div>
 
-          {/* Expandable feature-based cards */}
-          <div className="pt-4">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h3 className="flex items-center gap-2 text-lg font-semibold">
-                  <IconLayoutGrid size={18} stroke={1.7} className="text-[#a1a1aa]" />
-                  App features
-                </h3>
-                <p className="mt-0.5 text-xs text-[#8b8b94]">
-                  Click any feature to inspect its step-by-step funnel (sign-in, onboarding &amp; settings excluded)
-                  {coreAdoption && (
-                    <>
-                      {' '}
-                      · <span className="font-medium text-[#e4e4e7]">{coreAdoption.used}/{coreAdoption.total}</span> active ({coreAdoption.pct}%)
-                    </>
-                  )}
-                </p>
+          <LayoutGroup>
+            <div className="pt-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h3 className="flex items-center gap-2 text-lg font-semibold">
+                    <IconLayoutGrid size={18} stroke={1.7} className="text-[#a1a1aa]" />
+                    App features
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#8b8b94]">
+                    Click any feature to inspect its step-by-step funnel (sign-in, onboarding &amp; settings excluded)
+                    {coreAdoption && (
+                      <>
+                        {' '}
+                        · <span className="font-medium text-[#e4e4e7]">{coreAdoption.used}/{coreAdoption.total}</span> active ({coreAdoption.pct}%)
+                      </>
+                    )}
+                  </p>
+                </div>
               </div>
+
+              {features.error ? (
+                <Card className="mt-4">
+                  <CardError text={features.error} />
+                </Card>
+              ) : !featureCards ? (
+                <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <Card key={i} className="!p-5">
+                      <Skeleton className="h-24 w-full" />
+                    </Card>
+                  ))}
+                </div>
+              ) : featureCards.length === 0 ? (
+                <Card className="mt-4">
+                  <p className="py-10 text-center text-sm text-[#8b8b94]">No core feature activity in this period.</p>
+                </Card>
+              ) : (
+                <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+                  {featureCards.map((item) => (
+                    <FeatureFunnelCard
+                      key={item.feature}
+                      item={item}
+                      selected={selectedFeatKey === item.feature}
+                      onOpen={() => setSelectedFeatKey(item.feature)}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
 
-            {features.error ? (
-              <Card className="mt-4">
-                <CardError text={features.error} />
-              </Card>
-            ) : !featureCards ? (
-              <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-                {Array.from({ length: 6 }, (_, i) => (
-                  <Card key={i} className="!p-5">
-                    <Skeleton className="h-24 w-full" />
-                  </Card>
-                ))}
-              </div>
-            ) : featureCards.length === 0 ? (
-              <Card className="mt-4">
-                <p className="py-10 text-center text-sm text-[#8b8b94]">No core feature activity in this period.</p>
-              </Card>
-            ) : (
-              <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-                {featureCards.map((item) => (
-                  <FeatureFunnelCard key={item.feature} item={item} onOpen={() => setSelectedFeatKey(item.feature)} />
-                ))}
-              </div>
-            )}
-          </div>
+            <AnimatePresence>
+              {selectedItem && <FeatureFunnelModal key={selectedItem.feature} item={selectedItem} onClose={() => setSelectedFeatKey(null)} />}
+            </AnimatePresence>
+          </LayoutGroup>
         </div>
       )}
-
-      <AnimatePresence>
-        {selectedItem && <FeatureFunnelModal key={selectedItem.feature} item={selectedItem} onClose={() => setSelectedFeatKey(null)} />}
-      </AnimatePresence>
     </section>
   );
 }
