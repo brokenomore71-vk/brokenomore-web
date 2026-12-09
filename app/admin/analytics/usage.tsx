@@ -261,15 +261,35 @@ function HeatmapGrid({ data }: { data: Heatmap }) {
 
 // ------------------------------------------------------------------------------------ feature leaderboard
 
+function compactCount(n: number) {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1).replace(/\.0$/, '')}k`;
+  return nf.format(n);
+}
+
 function Change({ f }: { f: Feature }) {
   if (f.change_pct === null) {
-    return <span className="text-[11px] text-[#7b7b84]">{f.uses ? 'new' : '–'}</span>;
+    return f.uses > 0 ? (
+      <span
+        className="inline-flex items-center justify-center rounded-full bg-[#a9a2ff]/15 px-2 py-0.5 text-[10px] font-medium text-[#d4d0ff]"
+        title="New in this period (0 uses in the previous period)"
+      >
+        new
+      </span>
+    ) : (
+      <span className="text-[11px] tabular-nums text-[#8b8b94]" title="No usage in current or previous period">
+        –
+      </span>
+    );
   }
   const up = f.change_pct >= 0;
   const Icon = up ? IconArrowUpRight : IconArrowDownRight;
   return (
-    <span className="inline-flex items-center gap-0.5 text-[11px] tabular-nums text-[#a1a1aa]" title="vs the previous period of the same length">
-      <Icon size={13} className={up ? 'text-[#86efac]' : 'text-[#fca5a5]'} />
+    <span
+      className={`inline-flex items-center justify-end gap-0.5 text-[11px] font-medium tabular-nums ${up ? 'text-[#86efac]' : 'text-[#fca5a5]'}`}
+      title="Change vs the previous period of the same length"
+    >
+      <Icon size={12} aria-hidden />
       {up ? '+' : ''}
       {f.change_pct}%
     </span>
@@ -296,7 +316,6 @@ function CategoryFeatureCard({
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const maxFeatUses = Math.max(1, ...group.features.map((f) => f.uses));
   const up = (group.changePct ?? 0) >= 0;
 
   return (
@@ -305,18 +324,19 @@ function CategoryFeatureCard({
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="w-full text-left focus:outline-none"
+        className="w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#a9a2ff]/60 focus-visible:rounded-xl"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h4 className="truncate text-base font-semibold text-white">{group.label}</h4>
-            <p className="mt-0.5 text-xs text-[#8b8b94]">
+            <p className="mt-0.5 text-xs tabular-nums text-[#8b8b94]">
               {group.activeCount} / {group.features.length} {group.features.length === 1 ? 'feature' : 'features'} active
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex shrink-0 items-center gap-2">
             {group.changePct !== null && (
               <span
+                title="Change vs the previous period"
                 className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
                   up ? 'bg-[#86efac]/10 text-[#86efac]' : 'bg-[#fca5a5]/10 text-[#fca5a5]'
                 }`}
@@ -332,53 +352,90 @@ function CategoryFeatureCard({
         </div>
 
         <div className="mt-4 flex items-baseline justify-between gap-2">
-          <p className="text-2xl font-bold tracking-tight tabular-nums text-white">
-            {nf.format(group.uses)}
-            <span className="ml-1.5 text-xs font-normal text-[#8b8b94]">uses</span>
+          <p className="text-2xl font-bold tracking-tight tabular-nums text-white" title={`${nf.format(group.uses)} total uses`}>
+            {compactCount(group.uses)}
+            <span className="ml-1.5 text-xs font-normal text-[#8b8b94]">{group.uses === 1 ? 'use' : 'uses'}</span>
           </p>
-          <span className="text-xs font-medium tabular-nums text-[#a9a2ff]">{group.sharePct}% of core usage</span>
+          <span className="text-xs font-medium tabular-nums text-[#a9a2ff]">{group.sharePct}% of all core usage</span>
         </div>
 
-        <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-          <div className="h-full rounded-full transition-all" style={{ width: `${Math.max(group.uses > 0 ? 4 : 0, group.sharePct)}%`, background: C.violet }} />
+        <div
+          role="progressbar"
+          aria-valuenow={group.sharePct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={`${group.label} share of all core usage: ${group.sharePct}%`}
+          className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+        >
+          <div
+            className="h-full rounded-full transition-all"
+            style={{
+              width: `${group.sharePct}%`,
+              minWidth: group.uses > 0 ? '4px' : undefined,
+              background: C.violet,
+            }}
+          />
         </div>
       </button>
 
       {expanded && (
-        <ul className="mt-4 space-y-3 border-t border-white/[0.06] pt-4">
-          {group.features.map((f) => {
-            const catShare = group.uses > 0 ? Math.round((f.uses / group.uses) * 100) : 0;
-            const avgPerUser = f.unique_users > 0 ? (f.uses / f.unique_users).toFixed(1) : null;
-            return (
-              <li key={f.feature}>
-                <div className="flex items-baseline justify-between gap-2 text-[13px]">
-                  <span className="min-w-0 flex-1 truncate text-[#f4f4f5]" title={f.feature}>
-                    {f.display_name}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                    <span className="text-[#e4e4e7]">{nf.format(f.uses)}</span>
-                    <span className="w-8 text-right text-[11px] text-[#8b8b94]">{catShare}%</span>
-                    <span className="w-11 text-right">
-                      <Change f={f} />
+        <div className="mt-4 border-t border-white/[0.06] pt-3.5">
+          <div className="mb-2.5 grid grid-cols-[minmax(0,1fr)_3rem_3rem_3.25rem] items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-[#7b7b84]">
+            <span>Feature</span>
+            <span className="text-right">Uses</span>
+            <span className="truncate text-right" title={`Share of ${group.label} uses`}>
+              % {group.label}
+            </span>
+            <span className="text-right">Trend</span>
+          </div>
+
+          <ul className="space-y-3.5">
+            {group.features.map((f) => {
+              const catShare = group.uses > 0 ? Math.round((f.uses / group.uses) * 100) : 0;
+              return (
+                <li key={f.feature}>
+                  <div className="grid grid-cols-[minmax(0,1fr)_3rem_3rem_3.25rem] items-start gap-2 text-[13px]">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-[#f4f4f5]" title={f.display_name}>
+                        {f.display_name}
+                      </p>
+                      <p className="mt-0.5 text-[11px] tabular-nums text-[#8b8b94]">
+                        {compactCount(f.unique_users)} {f.unique_users === 1 ? 'user' : 'users'}
+                      </p>
+                    </div>
+                    <span className="text-right font-medium tabular-nums text-[#e4e4e7]" title={`${nf.format(f.uses)} uses`}>
+                      {compactCount(f.uses)}
                     </span>
+                    <span className="text-right text-xs tabular-nums text-[#a1a1aa]" title={`${catShare}% of ${group.label} uses`}>
+                      {catShare}%
+                    </span>
+                    <div className="flex justify-end pt-0.5">
+                      <Change f={f} />
+                    </div>
                   </div>
-                </div>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.04]">
+
+                  <div
+                    role="progressbar"
+                    aria-valuenow={catShare}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`${f.display_name}: ${catShare}% of ${group.label} uses`}
+                    className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+                  >
                     <div
-                      className="h-full rounded-full"
-                      style={{ width: `${f.uses > 0 ? Math.max(3, (f.uses / maxFeatUses) * 100) : 0}%`, background: C.orange }}
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${catShare}%`,
+                        minWidth: f.uses > 0 ? '4px' : undefined,
+                        background: C.orange,
+                      }}
                     />
                   </div>
-                  <span className="shrink-0 text-[11px] tabular-nums text-[#7b7b84]">
-                    {nf.format(f.unique_users)} {f.unique_users === 1 ? 'user' : 'users'}
-                    {avgPerUser ? ` · ${avgPerUser}×` : ''}
-                  </span>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </Card>
   );
