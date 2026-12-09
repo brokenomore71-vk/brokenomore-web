@@ -4,8 +4,8 @@
 // rebuilt every 3 hours, IST days). See ANALYTICS_LOG_PIPELINE.md Sections 6.1 and 6.3.
 
 import { useEffect, useMemo, useState } from 'react';
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { IconActivity, IconArrowDownRight, IconArrowUpRight, IconChartBar, IconClock, IconFlame, IconSnowflake, IconTrendingUp, IconUsers } from '@tabler/icons-react';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { IconActivity, IconArrowDownRight, IconArrowUpRight, IconChevronDown, IconChevronUp, IconClock, IconFlame, IconLayoutGrid, IconUsers } from '@tabler/icons-react';
 import { adminGet, AdminApiError } from '@/lib/admin/client';
 import { C } from '../dashboard/charts';
 import { Card, CardError, d, dayMonth, duration, fullDate, nf, SectionTitle, Skeleton, Toggle, type Env, type Range } from './shared';
@@ -38,8 +38,34 @@ const empty = { data: null, error: '' };
 
 // The API lists weekdays Sun..Sat; the grid starts on Monday.
 const ROW_ORDER = [1, 2, 3, 4, 5, 6, 0];
-const COLD_MAX = 5;
-const TOP = 5; // leaderboard rows before "Show all"
+
+// Non-product / system flows excluded from "App features" cards.
+const NON_CORE_FEATURES = new Set([
+  'login',
+  'signup',
+  'onboarding_questionnaire',
+  'app_lock',
+  'kyc_pan',
+  'profile_settings',
+  'help_support',
+  'notifications',
+  'feature_tour',
+  'home_widget',
+]);
+const NON_CORE_CATEGORIES = new Set(['auth', 'security', 'onboarding', 'accounts', 'account', 'support', 'system']);
+
+function isCoreFeature(f: { feature: string; category: string | null }) {
+  if (NON_CORE_FEATURES.has(f.feature)) return false;
+  if (f.category && NON_CORE_CATEGORIES.has(f.category.toLowerCase())) return false;
+  return true;
+}
+
+function formatCategory(cat: string | null) {
+  if (!cat) return 'General';
+  return cat
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 const hourLabel = (h: number) => `${String(h).padStart(2, '0')}:00`;
 
@@ -250,123 +276,111 @@ function Change({ f }: { f: Feature }) {
   );
 }
 
-const CAT_COLORS = [C.violet, C.orange, '#86efac', '#60a5fa', '#f472b6', C.older];
+type CategoryGroup = {
+  key: string;
+  label: string;
+  features: Feature[];
+  uses: number;
+  prevUses: number;
+  changePct: number | null;
+  activeCount: number;
+  sharePct: number;
+};
 
-type CatSlice = { name: string; uses: number; pct: number; color: string };
-
-function CatTip({ active, payload }: { active?: boolean; payload?: { payload: CatSlice }[] }) {
-  if (!active || !payload?.length) return null;
-  const c = payload[0].payload;
-  return (
-    <div className="rounded-lg border border-white/10 bg-[#141417] px-3 py-2 text-xs shadow-xl">
-      <p className="font-medium text-white">{c.name}</p>
-      <p className="mt-0.5 tabular-nums text-[#a1a1aa]">
-        {nf.format(c.uses)} uses ({c.pct}%)
-      </p>
-    </div>
-  );
-}
-
-function CategoryBreakdown({ features }: { features: Feature[] }) {
-  const used = features.filter((f) => f.uses > 0);
-  const totalUses = used.reduce((sum, f) => sum + f.uses, 0);
-  if (!totalUses) return <p className="py-10 text-center text-sm text-[#8b8b94]">No feature use in this period.</p>;
-
-  const byCat = new Map<string, number>();
-  for (const f of used) {
-    const key = f.category || 'Other';
-    byCat.set(key, (byCat.get(key) ?? 0) + f.uses);
-  }
-  const sorted = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
-  const top = sorted.slice(0, 5);
-  const restUses = sorted.slice(5).reduce((s, [, v]) => s + v, 0);
-  if (restUses > 0) top.push(['Other', restUses]);
-
-  const slices: CatSlice[] = top.map(([name, uses], idx) => ({
-    name,
-    uses,
-    pct: Math.round((uses / totalUses) * 100),
-    color: CAT_COLORS[idx % CAT_COLORS.length],
-  }));
+function CategoryFeatureCard({
+  group,
+  expanded,
+  onToggle,
+}: {
+  group: CategoryGroup;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const maxFeatUses = Math.max(1, ...group.features.map((f) => f.uses));
+  const up = (group.changePct ?? 0) >= 0;
 
   return (
-    <div className="mt-4 space-y-4">
-      <div className="h-[170px]">
-        <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
-            <Pie data={slices} dataKey="uses" nameKey="name" innerRadius={48} outerRadius={72} paddingAngle={2} stroke="none">
-              {slices.map((s) => (
-                <Cell key={s.name} fill={s.color} />
-              ))}
-            </Pie>
-            <Tooltip content={<CatTip />} />
-          </PieChart>
-        </ResponsiveContainer>
-      </div>
-      <ul className="space-y-2 text-[13px]">
-        {slices.map((s) => (
-          <li key={s.name} className="flex items-center gap-2.5">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
-            <span className="min-w-0 flex-1 truncate text-[#f4f4f5]">{s.name}</span>
-            <span className="tabular-nums text-[#a1a1aa]">{nf.format(s.uses)}</span>
-            <span className="w-10 text-right font-medium tabular-nums text-[#e4e4e7]">{s.pct}%</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+    <Card className="flex flex-col !p-5">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="w-full text-left focus:outline-none"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h4 className="truncate text-base font-semibold text-white">{group.label}</h4>
+            <p className="mt-0.5 text-xs text-[#8b8b94]">
+              {group.activeCount} / {group.features.length} {group.features.length === 1 ? 'feature' : 'features'} active
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {group.changePct !== null && (
+              <span
+                className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                  up ? 'bg-[#86efac]/10 text-[#86efac]' : 'bg-[#fca5a5]/10 text-[#fca5a5]'
+                }`}
+              >
+                {up ? '+' : ''}
+                {group.changePct}%
+              </span>
+            )}
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.05] text-[#a1a1aa]">
+              {expanded ? <IconChevronUp size={15} /> : <IconChevronDown size={15} />}
+            </span>
+          </div>
+        </div>
 
-function Leaderboard({ features }: { features: Feature[] }) {
-  const [all, setAll] = useState(false);
-  const used = features.filter((f) => f.uses > 0);
-  const top = all ? used : used.slice(0, TOP);
-  const max = Math.max(1, ...used.map((f) => f.uses));
-  const totalUses = Math.max(
-    1,
-    used.reduce((sum, f) => sum + f.uses, 0),
-  );
+        <div className="mt-4 flex items-baseline justify-between gap-2">
+          <p className="text-2xl font-bold tracking-tight tabular-nums text-white">
+            {nf.format(group.uses)}
+            <span className="ml-1.5 text-xs font-normal text-[#8b8b94]">uses</span>
+          </p>
+          <span className="text-xs font-medium tabular-nums text-[#a9a2ff]">{group.sharePct}% of core usage</span>
+        </div>
 
-  if (!used.length) return <p className="py-10 text-center text-sm text-[#8b8b94]">No feature use in this period.</p>;
+        <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+          <div className="h-full rounded-full transition-all" style={{ width: `${Math.max(group.uses > 0 ? 4 : 0, group.sharePct)}%`, background: C.violet }} />
+        </div>
+      </button>
 
-  return (
-    <>
-      <ol className="mt-4 space-y-3.5">
-        {top.map((f, i) => {
-          const sharePct = Math.round((f.uses / totalUses) * 100);
-          return (
-            <li key={f.feature}>
-              <div className="flex items-baseline gap-2 text-[13px]">
-                <span className="w-4 shrink-0 text-right text-[11px] tabular-nums text-[#7b7b84]">{i + 1}</span>
-                <span className="min-w-0 flex-1 truncate text-[#f4f4f5]" title={f.feature}>
-                  {f.display_name}
-                </span>
-                <span className="tabular-nums text-[#e4e4e7]">{nf.format(f.uses)}</span>
-                <span className="w-9 text-right text-[11px] tabular-nums text-[#8b8b94]" title="Share of all feature uses">
-                  {sharePct}%
-                </span>
-                <span className="w-12 text-right">
-                  <Change f={f} />
-                </span>
-              </div>
-              <div className="ml-6 mt-1.5 flex items-center gap-2">
-                <div className="h-1.5 flex-1 rounded-full bg-white/[0.04]">
-                  <div className="h-full rounded-full" style={{ width: `${(f.uses / max) * 100}%`, background: C.violet }} />
+      {expanded && (
+        <ul className="mt-4 space-y-3 border-t border-white/[0.06] pt-4">
+          {group.features.map((f) => {
+            const catShare = group.uses > 0 ? Math.round((f.uses / group.uses) * 100) : 0;
+            const avgPerUser = f.unique_users > 0 ? (f.uses / f.unique_users).toFixed(1) : null;
+            return (
+              <li key={f.feature}>
+                <div className="flex items-baseline justify-between gap-2 text-[13px]">
+                  <span className="min-w-0 flex-1 truncate text-[#f4f4f5]" title={f.feature}>
+                    {f.display_name}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                    <span className="text-[#e4e4e7]">{nf.format(f.uses)}</span>
+                    <span className="w-8 text-right text-[11px] text-[#8b8b94]">{catShare}%</span>
+                    <span className="w-11 text-right">
+                      <Change f={f} />
+                    </span>
+                  </div>
                 </div>
-                <span className="w-14 text-right text-[11px] tabular-nums text-[#7b7b84]" title="Distinct signed-in users">
-                  {nf.format(f.unique_users)} {f.unique_users === 1 ? 'user' : 'users'}
-                </span>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      {used.length > TOP && (
-        <button onClick={() => setAll((v) => !v)} className="mt-4 text-xs font-medium text-[#a9a2ff] hover:text-[#c9c4ff]">
-          {all ? `Show top ${TOP}` : `Show all ${used.length}`}
-        </button>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.04]">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${f.uses > 0 ? Math.max(3, (f.uses / maxFeatUses) * 100) : 0}%`, background: C.orange }}
+                    />
+                  </div>
+                  <span className="shrink-0 text-[11px] tabular-nums text-[#7b7b84]">
+                    {nf.format(f.unique_users)} {f.unique_users === 1 ? 'user' : 'users'}
+                    {avgPerUser ? ` · ${avgPerUser}×` : ''}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </>
+    </Card>
   );
 }
 
@@ -540,63 +554,6 @@ function SessionDepthCard({ daily, range }: { daily: DailyRow[]; range: Range })
   );
 }
 
-function FeatureMomentumCard({ features, range }: { features: Feature[]; range: Range }) {
-  const movers = useMemo(() => {
-    const withChange = features.filter((f) => f.change_pct !== null && (f.uses > 0 || f.prev_uses > 0));
-    const rising = withChange
-      .filter((f) => (f.change_pct ?? 0) > 0)
-      .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0))
-      .slice(0, 3);
-    const cooling = withChange
-      .filter((f) => (f.change_pct ?? 0) < 0)
-      .sort((a, b) => (a.change_pct ?? 0) - (b.change_pct ?? 0))
-      .slice(0, 3);
-    const list = [...rising, ...cooling];
-    const maxAbs = Math.max(1, ...list.map((f) => Math.abs(f.change_pct ?? 0)));
-    return { list, maxAbs };
-  }, [features]);
-
-  return (
-    <>
-      <p className="mt-0.5 text-xs text-[#8b8b94]">Biggest % shifts vs the previous {range} days</p>
-      <div className="mt-4">
-        {movers.list.length === 0 ? (
-          <p className="flex h-[190px] items-center justify-center text-sm text-[#8b8b94]">Need two periods of data for trends.</p>
-        ) : (
-          <ul className="space-y-3">
-            {movers.list.map((f) => {
-              const pct = f.change_pct ?? 0;
-              const up = pct >= 0;
-              const w = Math.min(100, Math.round((Math.abs(pct) / movers.maxAbs) * 100));
-              return (
-                <li key={f.feature}>
-                  <div className="flex items-center justify-between gap-2 text-[13px]">
-                    <span className="min-w-0 flex-1 truncate text-[#f4f4f5]" title={f.feature}>
-                      {f.display_name}
-                    </span>
-                    <span className={`shrink-0 text-xs font-medium tabular-nums ${up ? 'text-[#86efac]' : 'text-[#fca5a5]'}`}>
-                      {up ? '+' : ''}
-                      {pct}%
-                    </span>
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-2 gap-1">
-                    <div className="flex justify-end overflow-hidden rounded-l-full bg-white/[0.04]">
-                      {!up && <div className="h-1.5 rounded-l-full bg-[#fca5a5]/80" style={{ width: `${w}%` }} />}
-                    </div>
-                    <div className="flex justify-start overflow-hidden rounded-r-full bg-white/[0.04]">
-                      {up && <div className="h-1.5 rounded-r-full bg-[#86efac]/80" style={{ width: `${w}%` }} />}
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-    </>
-  );
-}
-
 // ------------------------------------------------------------------------------------------------ section
 
 export default function AppUsage({
@@ -610,9 +567,9 @@ export default function AppUsage({
   reloadKey: number;
   onAuthError: () => void;
 }) {
-  const [cold, setCold] = useState(false);
+  const [activeWin, setActiveWin] = useState<'today' | '7d' | '30d'>('today');
   const [dauMode, setDauMode] = useState<'users' | 'sessions'>('users');
-  const [featView, setFeatView] = useState<'features' | 'categories'>('features');
+  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
 
   const [overview, setOverview] = useState<Slot<Overview>>(empty);
   const [heatmap, setHeatmap] = useState<Slot<Heatmap>>(empty);
@@ -620,7 +577,7 @@ export default function AppUsage({
   const [unused, setUnused] = useState<Slot<Unused['features']>>(empty);
   const [retry, setRetry] = useState(0);
   // The request on screen vs the one wanted: they differ while a reload is in flight.
-  const wanted = `${env}|${range}|${cold}|${reloadKey}|${retry}`;
+  const wanted = `${env}|${range}|${reloadKey}|${retry}`;
   const [shown, setShown] = useState('');
   const loading = shown !== wanted;
   useEffect(() => {
@@ -630,7 +587,7 @@ export default function AppUsage({
       adminGet<Overview>(`/admin/analytics/overview?${q}`),
       adminGet<Heatmap>(`/admin/analytics/heatmap?${q}`),
       adminGet<{ features: Feature[] }>(`/admin/analytics/features?${q}`),
-      adminGet<Unused>(`/admin/analytics/features/unused?${q}&max_uses=${cold ? COLD_MAX : 0}`),
+      adminGet<Unused>(`/admin/analytics/features/unused?${q}&max_uses=0`),
     ]).then(([o, h, f, u]) => {
       if (cancelled) return;
       const auth = [o, h, f, u].some((r) => r.status === 'rejected' && r.reason instanceof AdminApiError && [401, 403].includes(r.reason.status));
@@ -646,7 +603,7 @@ export default function AppUsage({
     return () => {
       cancelled = true;
     };
-  }, [env, range, cold, wanted, onAuthError]);
+  }, [env, range, wanted, onAuthError]);
 
   // When every request fails for the same reason (e.g. prod dataset not created yet), say it once.
   const errors = [overview, heatmap, features, unused].map((s) => s.error);
@@ -694,13 +651,71 @@ export default function AppUsage({
     };
   }, [heatmap.data]);
 
-  const adoption = useMemo(() => {
-    if (cold || !features.data || !unused.data) return null;
-    const usedCount = features.data.filter((f) => f.uses > 0).length;
-    const total = usedCount + unused.data.length;
-    if (!total) return null;
-    return { used: usedCount, total, pct: Math.round((usedCount / total) * 100) };
-  }, [cold, features.data, unused.data]);
+  const { categoryGroups, coreAdoption } = useMemo(() => {
+    if (!features.data) return { categoryGroups: null, coreAdoption: null };
+    const map = new Map<string, Feature>();
+    for (const f of features.data) {
+      if (isCoreFeature(f)) map.set(f.feature, f);
+    }
+    for (const u of unused.data ?? []) {
+      if (isCoreFeature(u) && !map.has(u.feature)) {
+        map.set(u.feature, {
+          feature: u.feature,
+          display_name: u.display_name || u.feature,
+          category: u.category,
+          uses: u.uses,
+          prev_uses: 0,
+          unique_users: 0,
+          change_pct: null,
+        });
+      }
+    }
+    const allCore = [...map.values()];
+    const totalCoreUses = allCore.reduce((s, f) => s + f.uses, 0);
+    const activeCore = allCore.filter((f) => f.uses > 0).length;
+
+    const byCat = new Map<string, Feature[]>();
+    for (const f of allCore) {
+      const key = (f.category || 'general').toLowerCase();
+      const list = byCat.get(key) ?? [];
+      list.push(f);
+      byCat.set(key, list);
+    }
+
+    const groups: CategoryGroup[] = [...byCat.entries()]
+      .map(([key, list]) => {
+        const sorted = [...list].sort((a, b) => b.uses - a.uses || a.display_name.localeCompare(b.display_name));
+        const uses = sorted.reduce((s, f) => s + f.uses, 0);
+        const prevUses = sorted.reduce((s, f) => s + f.prev_uses, 0);
+        return {
+          key,
+          label: formatCategory(sorted[0]?.category ?? key),
+          features: sorted,
+          uses,
+          prevUses,
+          changePct: prevUses > 0 ? Math.round(((uses - prevUses) / prevUses) * 100) : null,
+          activeCount: sorted.filter((f) => f.uses > 0).length,
+          sharePct: totalCoreUses > 0 ? Math.round((uses / totalCoreUses) * 100) : 0,
+        };
+      })
+      .sort((a, b) => b.uses - a.uses || a.label.localeCompare(b.label));
+
+    return {
+      categoryGroups: groups,
+      coreAdoption: allCore.length
+        ? { used: activeCore, total: allCore.length, pct: Math.round((activeCore / allCore.length) * 100) }
+        : null,
+    };
+  }, [features.data, unused.data]);
+
+  const allExpanded = Boolean(categoryGroups?.length && categoryGroups.every((g) => expandedCats[g.key]));
+  const toggleAllCats = () => {
+    if (!categoryGroups) return;
+    const next = !allExpanded;
+    const obj: Record<string, boolean> = {};
+    for (const g of categoryGroups) obj[g.key] = next;
+    setExpandedCats(obj);
+  };
 
   return (
     <section aria-labelledby="app-usage">
@@ -719,10 +734,42 @@ export default function AppUsage({
       ) : (
         <div className={`mt-5 space-y-5 ${dim}`}>
           {/* Engagement cards */}
-          <div className="grid grid-cols-2 gap-5 lg:grid-cols-3 xl:grid-cols-5">
-            <Stat icon={IconUsers} label="Active today" value={o ? nf.format(o.dau_today) : null} sub="Users and guest installs" />
-            <Stat icon={IconUsers} label="Weekly active" value={o ? nf.format(o.wau) : null} sub="Last 7 days" />
-            <Stat icon={IconUsers} label="Monthly active" value={o ? nf.format(o.mau) : null} sub="Last 30 days" />
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+            <Card className="!p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13px] text-[#a1a1aa]">
+                  <IconUsers size={16} stroke={1.7} />
+                  Active users
+                </div>
+                <Toggle
+                  label="Active users window"
+                  value={activeWin}
+                  onChange={setActiveWin}
+                  className="bg-[#1C1C20]"
+                  options={[
+                    { value: 'today', label: 'Today' },
+                    { value: '7d', label: '7d' },
+                    { value: '30d', label: '30d' },
+                  ]}
+                />
+              </div>
+              {!o ? (
+                <Skeleton className="mt-3 h-8 w-20" />
+              ) : (
+                <p className="mt-2 text-[30px] font-bold leading-none tracking-tight tabular-nums">
+                  {nf.format(activeWin === 'today' ? o.dau_today : activeWin === '7d' ? o.wau : o.mau)}
+                </p>
+              )}
+              <p className="mt-2 text-xs text-[#7b7b84]">
+                {!o
+                  ? 'Users and installs'
+                  : activeWin === 'today'
+                    ? `Today · 7d: ${nf.format(o.wau)} · 30d: ${nf.format(o.mau)}`
+                    : activeWin === '7d'
+                      ? `Last 7 days · Today: ${nf.format(o.dau_today)} · 30d: ${nf.format(o.mau)}`
+                      : `Last 30 days · Today: ${nf.format(o.dau_today)} · 7d: ${nf.format(o.wau)}`}
+              </p>
+            </Card>
             <Stat
               icon={IconFlame}
               label="Stickiness"
@@ -797,69 +844,19 @@ export default function AppUsage({
               </div>
             </Card>
 
-            {/* Unused / cold features */}
-            <Card className="flex flex-col">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="flex items-center gap-2 text-lg font-semibold">
-                    <IconSnowflake size={18} stroke={1.7} className="text-[#a1a1aa]" />
-                    {cold ? 'Cold features' : 'Unused features'}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-[#8b8b94]">
-                    {cold ? `Used ${COLD_MAX} times or fewer` : 'Not used once'} in {range} days
-                  </p>
-                </div>
-                <div className="flex rounded-full bg-[#1C1C20] p-1 text-xs" role="group" aria-label="Threshold">
-                  {[false, true].map((c) => (
-                    <button
-                      key={String(c)}
-                      onClick={() => setCold(c)}
-                      aria-pressed={cold === c}
-                      className={`rounded-full px-3 py-1 transition ${cold === c ? 'bg-[#3a3a42] font-medium text-white' : 'text-[#8b8b94] hover:text-white'}`}
-                    >
-                      {c ? `≤ ${COLD_MAX}` : 'Zero'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {adoption && (
-                <div className="mt-4">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#8b8b94]">
-                      Feature adoption ({adoption.used} of {adoption.total} used)
-                    </span>
-                    <span className="font-medium tabular-nums text-[#e4e4e7]">{adoption.pct}%</span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                    <div className="h-full rounded-full" style={{ width: `${adoption.pct}%`, background: C.violet }} />
-                  </div>
-                </div>
+            {/* Session depth */}
+            <Card>
+              <h3 className="flex items-center gap-2 text-lg font-semibold">
+                <IconActivity size={18} stroke={1.7} className="text-[#a1a1aa]" />
+                Sessions per user
+              </h3>
+              {overview.error ? (
+                <CardError text={overview.error} />
+              ) : o ? (
+                <SessionDepthCard daily={o.daily} range={range} />
+              ) : (
+                <Skeleton className="mt-4 h-[210px] w-full" />
               )}
-              <div className="mt-4 max-h-[260px] flex-1 overflow-y-auto">
-                {unused.error ? (
-                  <CardError text={unused.error} />
-                ) : !unused.data ? (
-                  <div className="space-y-2">
-                    {Array.from({ length: 5 }, (_, i) => (
-                      <Skeleton key={i} className="h-7 w-full" />
-                    ))}
-                  </div>
-                ) : unused.data.length === 0 ? (
-                  <p className="py-10 text-center text-sm text-[#8b8b94]">Every feature was used. 🎉</p>
-                ) : (
-                  <ul className="divide-y divide-white/[0.05]">
-                    {unused.data.map((f) => (
-                      <li key={f.feature} className="flex items-center gap-3 py-2 text-[13px]">
-                        <span className="min-w-0 flex-1 truncate text-[#e4e4e7]" title={f.feature}>
-                          {f.display_name || f.feature}
-                        </span>
-                        {f.category && <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-[#a1a1aa]">{f.category}</span>}
-                        <span className="w-8 shrink-0 text-right text-xs tabular-nums text-[#8b8b94]">{f.uses}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
             </Card>
 
             {/* Peak usage heatmap */}
@@ -879,42 +876,6 @@ export default function AppUsage({
               </div>
             </Card>
 
-            {/* Feature leaderboard */}
-            <Card>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="flex items-center gap-2 text-lg font-semibold">
-                    <IconChartBar size={18} stroke={1.7} className="text-[#a1a1aa]" />
-                    Top features
-                  </h3>
-                  <p className="mt-0.5 text-xs text-[#8b8b94]">
-                    {featView === 'features' ? `Uses & share in ${range} days · vs prior ${range}d` : `Share by category in ${range} days`}
-                  </p>
-                </div>
-                <Toggle
-                  label="Feature view"
-                  value={featView}
-                  onChange={setFeatView}
-                  className="bg-[#1C1C20]"
-                  options={[
-                    { value: 'features', label: 'Features' },
-                    { value: 'categories', label: 'Categories' },
-                  ]}
-                />
-              </div>
-              {features.error ? (
-                <CardError text={features.error} />
-              ) : features.data ? (
-                featView === 'features' ? <Leaderboard features={features.data} /> : <CategoryBreakdown features={features.data} />
-              ) : (
-                <div className="mt-4 space-y-3">
-                  {Array.from({ length: 6 }, (_, i) => (
-                    <Skeleton key={i} className="h-8 w-full" />
-                  ))}
-                </div>
-              )}
-            </Card>
-
             {/* 24-hour rhythm */}
             <Card>
               <h3 className="flex items-center gap-2 text-lg font-semibold">
@@ -929,36 +890,65 @@ export default function AppUsage({
                 <Skeleton className="mt-4 h-[210px] w-full" />
               )}
             </Card>
+          </div>
 
-            {/* Session depth */}
-            <Card>
-              <h3 className="flex items-center gap-2 text-lg font-semibold">
-                <IconActivity size={18} stroke={1.7} className="text-[#a1a1aa]" />
-                Sessions per user
-              </h3>
-              {overview.error ? (
-                <CardError text={overview.error} />
-              ) : o ? (
-                <SessionDepthCard daily={o.daily} range={range} />
-              ) : (
-                <Skeleton className="mt-4 h-[210px] w-full" />
+          {/* Expandable feature-based cards */}
+          <div className="pt-4">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-lg font-semibold">
+                  <IconLayoutGrid size={18} stroke={1.7} className="text-[#a1a1aa]" />
+                  App features
+                </h3>
+                <p className="mt-0.5 text-xs text-[#8b8b94]">
+                  Core product features in {range} days (sign-in, onboarding &amp; settings excluded)
+                  {coreAdoption && (
+                    <>
+                      {' '}
+                      · <span className="font-medium text-[#e4e4e7]">{coreAdoption.used}/{coreAdoption.total}</span> active ({coreAdoption.pct}%)
+                    </>
+                  )}
+                </p>
+              </div>
+              {categoryGroups && categoryGroups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAllCats}
+                  className="rounded-full border border-white/10 bg-[#26262B] px-3.5 py-1.5 text-xs font-medium text-[#d4d4d8] transition hover:border-white/25 hover:text-white"
+                >
+                  {allExpanded ? 'Collapse all' : 'Expand all'}
+                </button>
               )}
-            </Card>
+            </div>
 
-            {/* Feature momentum */}
-            <Card>
-              <h3 className="flex items-center gap-2 text-lg font-semibold">
-                <IconTrendingUp size={18} stroke={1.7} className="text-[#a1a1aa]" />
-                Feature momentum
-              </h3>
-              {features.error ? (
+            {features.error ? (
+              <Card className="mt-4">
                 <CardError text={features.error} />
-              ) : features.data ? (
-                <FeatureMomentumCard features={features.data} range={range} />
-              ) : (
-                <Skeleton className="mt-4 h-[210px] w-full" />
-              )}
-            </Card>
+              </Card>
+            ) : !categoryGroups ? (
+              <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+                {Array.from({ length: 6 }, (_, i) => (
+                  <Card key={i} className="!p-5">
+                    <Skeleton className="h-24 w-full" />
+                  </Card>
+                ))}
+              </div>
+            ) : categoryGroups.length === 0 ? (
+              <Card className="mt-4">
+                <p className="py-10 text-center text-sm text-[#8b8b94]">No core feature activity in this period.</p>
+              </Card>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
+                {categoryGroups.map((g) => (
+                  <CategoryFeatureCard
+                    key={g.key}
+                    group={g}
+                    expanded={Boolean(expandedCats[g.key])}
+                    onToggle={() => setExpandedCats((prev) => ({ ...prev, [g.key]: !prev[g.key] }))}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
