@@ -261,6 +261,63 @@ function HeatmapGrid({ data }: { data: Heatmap }) {
           More
         </div>
       </div>
+
+      <TimeOfDayStrip data={data} />
+    </div>
+  );
+}
+
+function TimeOfDayStrip({ data }: { data: Heatmap }) {
+  const buckets = useMemo(() => {
+    const sums = { morning: 0, afternoon: 0, evening: 0, night: 0 };
+    let total = 0;
+    for (const row of data.sessions) {
+      row.forEach((v, hr) => {
+        total += v;
+        if (hr >= 6 && hr < 12) sums.morning += v;
+        else if (hr >= 12 && hr < 17) sums.afternoon += v;
+        else if (hr >= 17 && hr < 22) sums.evening += v;
+        else sums.night += v;
+      });
+    }
+    const defs = [
+      { key: 'morning', label: 'Morning', time: '6 AM – 12 PM', sessions: sums.morning, color: '#60a5fa' },
+      { key: 'afternoon', label: 'Afternoon', time: '12 – 5 PM', sessions: sums.afternoon, color: C.orange },
+      { key: 'evening', label: 'Evening', time: '5 – 10 PM', sessions: sums.evening, color: C.violet },
+      { key: 'night', label: 'Night', time: '10 PM – 6 AM', sessions: sums.night, color: C.older },
+    ];
+    return defs.map((b) => ({
+      ...b,
+      pct: total > 0 ? Math.round((b.sessions / total) * 100) : 0,
+    }));
+  }, [data.sessions]);
+
+  return (
+    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-4 sm:grid-cols-4">
+      {buckets.map((b) => (
+        <div key={b.key} className="rounded-2xl bg-[#1C1C20] px-3.5 py-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium text-[#e4e4e7]">{b.label}</span>
+            <span className="text-sm font-bold tabular-nums text-white">{b.pct}%</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-valuenow={b.pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={`${b.label} (${b.time}): ${b.pct}% of sessions`}
+            className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+          >
+            <div
+              className="h-full rounded-full transition-all"
+              style={{ width: `${b.pct}%`, minWidth: b.sessions > 0 ? '4px' : undefined, background: b.color }}
+            />
+          </div>
+          <p className="mt-1.5 text-[11px] tabular-nums text-[#7b7b84]">
+            {b.time} · {nf.format(b.sessions)}
+          </p>
+        </div>
+      ))}
     </div>
   );
 }
@@ -363,42 +420,62 @@ function FeatureFunnelCard({
           </div>
         </div>
 
-        <div className="mt-4 flex items-baseline justify-between gap-2">
+        <div className="mt-4 flex items-center justify-between gap-3">
           {compPct !== null ? (
-            <>
+            <div className="min-w-0 space-y-1">
               <p className="text-2xl font-bold tracking-tight tabular-nums text-white">
                 {compPct}%
                 <span className="ml-1.5 text-xs font-normal text-[#8b8b94]">completed</span>
               </p>
-              <span className="text-xs font-medium tabular-nums text-[#E9875A]">{dropPct}% left mid-way</span>
-            </>
+              <p className="text-xs font-medium tabular-nums text-[#E9875A]">
+                {dropPct}% left mid-way
+                <span className="ml-1.5 font-normal text-[#7b7b84]">
+                  ({compactCount(completed)}/{compactCount(entered)})
+                </span>
+              </p>
+            </div>
           ) : (
-            <>
+            <div className="min-w-0 space-y-1">
               <p className="text-2xl font-bold tracking-tight tabular-nums text-[#7b7b84]">–</p>
-              <span className="text-xs text-[#7b7b84]">No funnel activity yet</span>
-            </>
+              <p className="text-xs text-[#7b7b84]">No funnel activity yet</p>
+            </div>
           )}
-        </div>
 
-        <div
-          role="progressbar"
-          aria-valuenow={compPct ?? 0}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label={`${item.display_name} completion rate: ${compPct ?? 0}%`}
-          className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
-        >
-          {compPct !== null && entered > 0 && (
-            <>
-              <div
-                className="h-full bg-[#86efac] transition-all"
-                style={{ width: `${compPct}%`, minWidth: completed > 0 ? '4px' : undefined }}
+          {/* Completion Donut Ring */}
+          <div
+            role="progressbar"
+            aria-valuenow={compPct ?? 0}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={`${item.display_name} completion rate: ${compPct ?? 0}%`}
+            className="relative h-14 w-14 shrink-0"
+          >
+            <svg viewBox="0 0 36 36" className="h-14 w-14 -rotate-90" aria-hidden="true">
+              <circle
+                cx="18"
+                cy="18"
+                r="15"
+                fill="none"
+                stroke={compPct !== null && entered > 0 ? C.orange : 'rgba(255,255,255,0.08)'}
+                strokeWidth="3.4"
               />
-              {dropPct !== null && dropPct > 0 && (
-                <div className="h-full transition-all" style={{ width: `${dropPct}%`, background: C.orange }} />
+              {compPct !== null && entered > 0 && (
+                <circle
+                  cx="18"
+                  cy="18"
+                  r="15"
+                  fill="none"
+                  stroke="#86efac"
+                  strokeWidth="3.4"
+                  strokeDasharray={`${(compPct / 100) * 94.25} 94.25`}
+                  strokeLinecap="round"
+                />
               )}
-            </>
-          )}
+            </svg>
+            <span className="absolute inset-0 flex items-center justify-center text-xs font-bold tabular-nums text-white">
+              {compPct !== null ? `${compPct}%` : '–'}
+            </span>
+          </div>
         </div>
       </button>
 
