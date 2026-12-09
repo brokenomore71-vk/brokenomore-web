@@ -4,8 +4,9 @@
 // rebuilt every 3 hours, IST days). See ANALYTICS_LOG_PIPELINE.md Sections 6.1 and 6.3.
 
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { IconActivity, IconArrowDownRight, IconArrowUpRight, IconChevronDown, IconChevronUp, IconClock, IconFlame, IconLayoutGrid, IconUsers } from '@tabler/icons-react';
+import { IconActivity, IconArrowDownRight, IconArrowUpRight, IconArrowsMaximize, IconClock, IconFlame, IconLayoutGrid, IconUsers, IconX } from '@tabler/icons-react';
 import { adminGet, AdminApiError } from '@/lib/admin/client';
 import { C } from '../dashboard/charts';
 import { Card, CardError, d, dayMonth, duration, fullDate, nf, SectionTitle, Skeleton, Toggle, type Env, type Range } from './shared';
@@ -368,15 +369,136 @@ type FeatureCardItem = {
   funnel: FeatureFunnel | null;
 };
 
-function FeatureFunnelCard({
+function FeatureCompletionHeader({
   item,
-  expanded,
-  onToggle,
+  entered,
+  completed,
+  compPct,
+  dropPct,
+  trailing,
 }: {
   item: FeatureCardItem;
-  expanded: boolean;
-  onToggle: () => void;
+  entered: number;
+  completed: number;
+  compPct: number | null;
+  dropPct: number | null;
+  trailing: React.ReactNode;
 }) {
+  return (
+    <>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h4 className="text-base font-semibold text-white">{item.display_name}</h4>
+          <p className="mt-0.5 text-xs tabular-nums text-[#8b8b94]">
+            {compactCount(entered)} {entered === 1 ? 'user' : 'users'} · {compactCount(item.uses)} {item.uses === 1 ? 'use' : 'uses'}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Change
+            f={{
+              feature: item.feature,
+              display_name: item.display_name,
+              category: null,
+              uses: item.uses,
+              prev_uses: 0,
+              unique_users: item.unique_users,
+              change_pct: item.change_pct,
+            }}
+          />
+          {trailing}
+        </div>
+      </div>
+
+      <div className="mt-4 flex items-center justify-between gap-3">
+        {compPct !== null ? (
+          <div className="min-w-0 space-y-1">
+            <p className="text-2xl font-bold tracking-tight tabular-nums text-white" title={`${nf.format(completed)} of ${nf.format(entered)} users completed`}>
+              {compactCount(completed)}
+              <span className="text-lg font-medium text-[#8b8b94]"> / {compactCount(entered)}</span>
+              <span className="ml-1.5 text-xs font-normal text-[#8b8b94]">completed</span>
+            </p>
+            <p className="text-xs font-medium tabular-nums text-[#E9875A]">{dropPct}% left mid-way</p>
+          </div>
+        ) : (
+          <div className="min-w-0 space-y-1">
+            <p className="text-2xl font-bold tracking-tight tabular-nums text-[#7b7b84]">–</p>
+            <p className="text-xs text-[#7b7b84]">No funnel activity yet</p>
+          </div>
+        )}
+
+        {/* Completion Donut Ring */}
+        <div
+          role="progressbar"
+          aria-valuenow={compPct ?? 0}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={`${item.display_name} completion rate: ${compPct ?? 0}%`}
+          className="relative h-14 w-14 shrink-0"
+        >
+          <svg viewBox="0 0 36 36" className="h-14 w-14 -rotate-90" aria-hidden="true">
+            <circle
+              cx="18"
+              cy="18"
+              r="15"
+              fill="none"
+              stroke={compPct !== null && entered > 0 ? C.orange : 'rgba(255,255,255,0.08)'}
+              strokeWidth="3.4"
+            />
+            {compPct !== null && entered > 0 && (
+              <circle
+                cx="18"
+                cy="18"
+                r="15"
+                fill="none"
+                stroke="#86efac"
+                strokeWidth="3.4"
+                strokeDasharray={`${(compPct / 100) * 94.25} 94.25`}
+                strokeLinecap="round"
+              />
+            )}
+          </svg>
+          <span className="absolute inset-0 flex items-center justify-center text-xs font-bold tabular-nums text-white">
+            {compPct !== null ? `${compPct}%` : '–'}
+          </span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function FeatureFunnelCard({ item, onOpen }: { item: FeatureCardItem; onOpen: () => void }) {
+  const f = item.funnel;
+  const entered = f?.entered_users ?? item.unique_users;
+  const completed = f?.completed_users ?? 0;
+  const compPct = f?.completion_pct ?? null;
+  const dropPct = f?.dropoff_pct ?? null;
+
+  return (
+    <Card className="flex flex-col border border-transparent !p-5 transition hover:border-white/15">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`Inspect ${item.display_name} funnel`}
+        className="w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#a9a2ff]/60 focus-visible:rounded-xl"
+      >
+        <FeatureCompletionHeader
+          item={item}
+          entered={entered}
+          completed={completed}
+          compPct={compPct}
+          dropPct={dropPct}
+          trailing={
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.05] text-[#a1a1aa]" title="Open detailed funnel">
+              <IconArrowsMaximize size={14} />
+            </span>
+          }
+        />
+      </button>
+    </Card>
+  );
+}
+
+function FeatureFunnelModal({ item, onClose }: { item: FeatureCardItem; onClose: () => void }) {
   const f = item.funnel;
   const entered = f?.entered_users ?? item.unique_users;
   const completed = f?.completed_users ?? 0;
@@ -385,129 +507,94 @@ function FeatureFunnelCard({
   const steps = f?.steps ?? [];
   const stepBase = Math.max(1, entered, ...steps.map((s) => s.users));
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
-    <Card className="flex flex-col !p-5">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        className="w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#a9a2ff]/60 focus-visible:rounded-xl"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${item.display_name} funnel details`}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 14 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 10 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[86vh] w-full max-w-xl overflow-y-auto rounded-[24px] border border-white/10 bg-[#26262B] p-6 shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h4 className="truncate text-base font-semibold text-white" title={item.display_name}>
-              {item.display_name}
-            </h4>
-            <p className="mt-0.5 text-xs tabular-nums text-[#8b8b94]">
-              {compactCount(entered)} {entered === 1 ? 'user' : 'users'} · {compactCount(item.uses)} {item.uses === 1 ? 'use' : 'uses'}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Change
-              f={{
-                feature: item.feature,
-                display_name: item.display_name,
-                category: null,
-                uses: item.uses,
-                prev_uses: 0,
-                unique_users: item.unique_users,
-                change_pct: item.change_pct,
-              }}
-            />
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.05] text-[#a1a1aa]">
-              {expanded ? <IconChevronUp size={15} /> : <IconChevronDown size={15} />}
-            </span>
-          </div>
-        </div>
+        <FeatureCompletionHeader
+          item={item}
+          entered={entered}
+          completed={completed}
+          compPct={compPct}
+          dropPct={dropPct}
+          trailing={
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.06] text-[#d4d4d8] transition hover:bg-white/[0.12] hover:text-white"
+            >
+              <IconX size={16} />
+            </button>
+          }
+        />
 
-        <div className="mt-4 flex items-center justify-between gap-3">
-          {compPct !== null ? (
-            <div className="min-w-0 space-y-1">
-              <p className="text-2xl font-bold tracking-tight tabular-nums text-white">
-                {compPct}%
-                <span className="ml-1.5 text-xs font-normal text-[#8b8b94]">completed</span>
-              </p>
-              <p className="text-xs font-medium tabular-nums text-[#E9875A]">
-                {dropPct}% left mid-way
-                <span className="ml-1.5 font-normal text-[#7b7b84]">
-                  ({compactCount(completed)}/{compactCount(entered)})
-                </span>
-              </p>
-            </div>
-          ) : (
-            <div className="min-w-0 space-y-1">
-              <p className="text-2xl font-bold tracking-tight tabular-nums text-[#7b7b84]">–</p>
-              <p className="text-xs text-[#7b7b84]">No funnel activity yet</p>
-            </div>
-          )}
-
-          {/* Completion Donut Ring */}
-          <div
-            role="progressbar"
-            aria-valuenow={compPct ?? 0}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label={`${item.display_name} completion rate: ${compPct ?? 0}%`}
-            className="relative h-14 w-14 shrink-0"
-          >
-            <svg viewBox="0 0 36 36" className="h-14 w-14 -rotate-90" aria-hidden="true">
-              <circle
-                cx="18"
-                cy="18"
-                r="15"
-                fill="none"
-                stroke={compPct !== null && entered > 0 ? C.orange : 'rgba(255,255,255,0.08)'}
-                strokeWidth="3.4"
-              />
-              {compPct !== null && entered > 0 && (
-                <circle
-                  cx="18"
-                  cy="18"
-                  r="15"
-                  fill="none"
-                  stroke="#86efac"
-                  strokeWidth="3.4"
-                  strokeDasharray={`${(compPct / 100) * 94.25} 94.25`}
-                  strokeLinecap="round"
-                />
-              )}
-            </svg>
-            <span className="absolute inset-0 flex items-center justify-center text-xs font-bold tabular-nums text-white">
-              {compPct !== null ? `${compPct}%` : '–'}
-            </span>
-          </div>
-        </div>
-      </button>
-
-      {expanded && (
-        <div className="mt-4 border-t border-white/[0.06] pt-3.5">
+        <div className="mt-5 border-t border-white/[0.06] pt-4">
           {steps.length === 0 ? (
-            <p className="py-3 text-xs text-[#8b8b94]">No step-by-step events recorded in this period.</p>
+            <p className="py-4 text-sm text-[#8b8b94]">No step-by-step events recorded in this period.</p>
           ) : (
             <>
-              <div className="mb-2.5 grid grid-cols-[minmax(0,1fr)_3rem_3rem_3.75rem] items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-[#7b7b84]">
+              <div className="mb-3 flex items-center justify-between gap-2 text-xs text-[#8b8b94]">
+                <span>Step-by-step funnel</span>
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full" style={{ background: C.violet }} />
+                    Retained
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-[#86efac]" />
+                    Completed
+                  </span>
+                </div>
+              </div>
+
+              <div className="mb-2.5 grid grid-cols-[minmax(0,1fr)_3.25rem_3rem_3.75rem] items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-[#7b7b84]">
                 <span>Funnel step</span>
                 <span className="text-right">Users</span>
                 <span className="text-right">Kept</span>
                 <span className="text-right">Drop-off</span>
               </div>
 
-              <ul className="space-y-3">
+              <ul className="space-y-3.5">
                 {steps.map((s, idx) => {
                   const keptPct = entered > 0 ? Math.min(100, Math.round((s.users / stepBase) * 100)) : 0;
                   const prevUsers = idx > 0 ? steps[idx - 1].users : null;
                   const stepDrop = prevUsers && prevUsers > s.users ? Math.round(((prevUsers - s.users) / prevUsers) * 100) : null;
                   return (
                     <li key={s.step}>
-                      <div className="grid grid-cols-[minmax(0,1fr)_3rem_3rem_3.75rem] items-center gap-2 text-[13px]">
-                        <span className="min-w-0 truncate text-[#f4f4f5]" title={s.label}>
+                      <div className="grid grid-cols-[minmax(0,1fr)_3.25rem_3rem_3.75rem] items-baseline gap-2 text-sm">
+                        <span className="text-[#f4f4f5]">
                           {idx + 1}. {s.label}
                         </span>
                         <span className="text-right font-medium tabular-nums text-[#e4e4e7]" title={`${nf.format(s.users)} users · ${nf.format(s.events)} events`}>
                           {compactCount(s.users)}
                         </span>
                         <span className="text-right text-xs tabular-nums text-[#a1a1aa]">{keptPct}%</span>
-                        <span className="text-right text-[11px] font-medium tabular-nums">
+                        <span className="text-right text-xs font-medium tabular-nums">
                           {stepDrop !== null ? <span className="text-[#fca5a5]">-{stepDrop}%</span> : <span className="text-[#7b7b84]">–</span>}
                         </span>
                       </div>
@@ -518,7 +605,7 @@ function FeatureFunnelCard({
                         aria-valuemin={0}
                         aria-valuemax={100}
                         aria-label={`${s.label}: ${keptPct}% of entered users`}
-                        className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+                        className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.06]"
                       >
                         <div
                           className="h-full rounded-full transition-all"
@@ -535,21 +622,21 @@ function FeatureFunnelCard({
               </ul>
 
               {f?.biggest_dropoff && (
-                <p className="mt-3.5 rounded-xl bg-[#1C1C20] px-3 py-2 text-[11px] text-[#d4d4d8]">
+                <p className="mt-4 rounded-xl bg-[#1C1C20] px-3.5 py-2.5 text-xs text-[#d4d4d8]">
                   Biggest drop-off: <span className="font-medium text-[#fca5a5]">{f.biggest_dropoff.pct}% left</span> ({nf.format(f.biggest_dropoff.lost)}{' '}
                   {f.biggest_dropoff.lost === 1 ? 'user' : 'users'}) between {f.biggest_dropoff.from} → {f.biggest_dropoff.to}.
                 </p>
               )}
 
               {((f?.outcomes.length ?? 0) > 0 || (f?.errors ?? 0) > 0) && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
+                <div className="mt-3.5 flex flex-wrap gap-2">
                   {f?.outcomes.map((o) => (
-                    <span key={o.outcome} className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] tabular-nums text-[#a1a1aa]">
+                    <span key={o.outcome} className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs tabular-nums text-[#a1a1aa]">
                       {o.outcome}: {nf.format(o.count)}
                     </span>
                   ))}
                   {f && f.errors > 0 && (
-                    <span className="rounded-full bg-[#EF4444]/15 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#fca5a5]">
+                    <span className="rounded-full bg-[#EF4444]/15 px-2.5 py-1 text-xs font-medium tabular-nums text-[#fca5a5]">
                       {nf.format(f.errors)} {f.errors === 1 ? 'error' : 'errors'}
                     </span>
                   )}
@@ -558,8 +645,8 @@ function FeatureFunnelCard({
             </>
           )}
         </div>
-      )}
-    </Card>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -748,7 +835,7 @@ export default function AppUsage({
 }) {
   const [activeWin, setActiveWin] = useState<'today' | '7d' | '30d'>('today');
   const [dauMode, setDauMode] = useState<'users' | 'sessions'>('users');
-  const [expandedFeats, setExpandedFeats] = useState<Record<string, boolean>>({});
+  const [selectedFeatKey, setSelectedFeatKey] = useState<string | null>(null);
 
   const [overview, setOverview] = useState<Slot<Overview>>(empty);
   const [heatmap, setHeatmap] = useState<Slot<Heatmap>>(empty);
@@ -894,14 +981,10 @@ export default function AppUsage({
     };
   }, [features.data, unused.data, funnels.data]);
 
-  const allExpanded = Boolean(featureCards?.length && featureCards.every((c) => expandedFeats[c.feature]));
-  const toggleAllFeats = () => {
-    if (!featureCards) return;
-    const next = !allExpanded;
-    const obj: Record<string, boolean> = {};
-    for (const c of featureCards) obj[c.feature] = next;
-    setExpandedFeats(obj);
-  };
+  const selectedItem = useMemo(
+    () => (selectedFeatKey && featureCards ? featureCards.find((c) => c.feature === selectedFeatKey) ?? null : null),
+    [selectedFeatKey, featureCards],
+  );
 
   return (
     <section aria-labelledby="app-usage">
@@ -1087,7 +1170,7 @@ export default function AppUsage({
                   App features
                 </h3>
                 <p className="mt-0.5 text-xs text-[#8b8b94]">
-                  Core product features in {range} days (sign-in, onboarding &amp; settings excluded)
+                  Click any feature to inspect its step-by-step funnel (sign-in, onboarding &amp; settings excluded)
                   {coreAdoption && (
                     <>
                       {' '}
@@ -1096,15 +1179,6 @@ export default function AppUsage({
                   )}
                 </p>
               </div>
-              {featureCards && featureCards.length > 0 && (
-                <button
-                  type="button"
-                  onClick={toggleAllFeats}
-                  className="rounded-full border border-white/10 bg-[#26262B] px-3.5 py-1.5 text-xs font-medium text-[#d4d4d8] transition hover:border-white/25 hover:text-white"
-                >
-                  {allExpanded ? 'Collapse all' : 'Expand all'}
-                </button>
-              )}
             </div>
 
             {features.error ? (
@@ -1124,20 +1198,19 @@ export default function AppUsage({
                 <p className="py-10 text-center text-sm text-[#8b8b94]">No core feature activity in this period.</p>
               </Card>
             ) : (
-              <div className="mt-4 grid grid-cols-1 items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
+              <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
                 {featureCards.map((item) => (
-                  <FeatureFunnelCard
-                    key={item.feature}
-                    item={item}
-                    expanded={Boolean(expandedFeats[item.feature])}
-                    onToggle={() => setExpandedFeats((prev) => ({ ...prev, [item.feature]: !prev[item.feature] }))}
-                  />
+                  <FeatureFunnelCard key={item.feature} item={item} onOpen={() => setSelectedFeatKey(item.feature)} />
                 ))}
               </div>
             )}
           </div>
         </div>
       )}
+
+      <AnimatePresence>
+        {selectedItem && <FeatureFunnelModal key={selectedItem.feature} item={selectedItem} onClose={() => setSelectedFeatKey(null)} />}
+      </AnimatePresence>
     </section>
   );
 }
