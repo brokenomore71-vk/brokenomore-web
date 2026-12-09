@@ -52,9 +52,10 @@ export default function AdminSidebar({
   return (
     <>
       {open && <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={onClose} />}
+      <div className="hidden w-60 shrink-0 lg:block" aria-hidden="true" />
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-white/[0.06] bg-[#1C1C20] px-4 py-6 transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 flex w-60 flex-col overflow-y-auto border-r border-white/[0.06] bg-[#1C1C20] px-4 py-6 transition-transform lg:translate-x-0',
           open ? 'translate-x-0' : '-translate-x-full',
         )}
       >
