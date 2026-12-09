@@ -26,7 +26,7 @@ import {
 } from './shared';
 
 type Profile = { id: string; full_name: string | null; email: string | null; avatar_url: string | null; created_at: string };
-type ActiveUser = { user_id: string; uses: number; active_days: number; features: number; last_used_at: string; profile: Profile | null };
+type ActiveUser = { user_id: string; uses: number; active_days: number; features: number; last_used_at: string; profile: Profile | null; deleted_at?: string | null };
 type UserFeature = { feature: string; display_name: string; category: string | null; uses: number; active_days: number; last_used_at: string };
 type UserActivity = {
   user_id: string;
@@ -34,6 +34,7 @@ type UserActivity = {
   features: UserFeature[];
   daily: { date: string; uses: number }[];
   profile: Profile | null;
+  deleted_at?: string | null;
 };
 type SearchHit = { id: string; full_name: string | null; email: string | null };
 type AuditEntry = {
@@ -66,20 +67,42 @@ function Initials({ name, email, size = 32 }: { name?: string | null; email?: st
   );
 }
 
-function UserName({ profile, id }: { profile: { full_name: string | null; email: string | null } | null; id: string }) {
+function DeletedBadge() {
+  return (
+    <span className="shrink-0 rounded-full bg-[#EF4444]/15 px-2 py-0.5 text-[10px] font-medium text-[#fca5a5]">
+      Deleted
+    </span>
+  );
+}
+
+function UserName({
+  profile,
+  id,
+  deletedAt,
+}: {
+  profile: { full_name: string | null; email: string | null } | null;
+  id: string;
+  deletedAt?: string | null;
+}) {
   if (!profile) {
     return (
       <span className="min-w-0">
-        <span className="block truncate font-mono text-[12px] text-[#d4d4d8]" title={id}>
-          {shortId(id)}
+        <span className="flex items-center gap-1.5">
+          <span className="truncate font-mono text-[12px] text-[#d4d4d8]" title={id}>
+            {shortId(id)}
+          </span>
+          {deletedAt && <DeletedBadge />}
         </span>
-        <span className="block truncate text-[11px] text-[#7b7b84]">No production account</span>
+        <span className="block truncate text-[11px] text-[#7b7b84]">{deletedAt ? 'Account deleted' : 'No production account'}</span>
       </span>
     );
   }
   return (
     <span className="min-w-0">
-      <span className={`block truncate ${profile.full_name ? 'text-[#f4f4f5]' : 'italic text-[#7b7b84]'}`}>{profile.full_name || 'No name yet'}</span>
+      <span className="flex items-center gap-1.5">
+        <span className={`truncate ${profile.full_name ? 'text-[#f4f4f5]' : 'italic text-[#7b7b84]'}`}>{profile.full_name || 'No name yet'}</span>
+        {deletedAt && <DeletedBadge />}
+      </span>
       <span className="block truncate text-[11px] text-[#8b8b94]">{profile.email || shortId(id)}</span>
     </span>
   );
@@ -243,7 +266,7 @@ function Picker({
                 <button key={u.user_id} onClick={() => pick(u.user_id)} className={row(u.user_id)}>
                   <Initials name={u.profile?.full_name} email={u.profile?.email} size={30} />
                   <span className="min-w-0 flex-1">
-                    <UserName profile={u.profile} id={u.user_id} />
+                    <UserName profile={u.profile} id={u.user_id} deletedAt={u.deleted_at} />
                   </span>
                   <span className="shrink-0 text-right">
                     <span className="block tabular-nums text-[#e4e4e7]">{nf.format(u.uses)}</span>
@@ -348,7 +371,10 @@ function Detail({
       <div className="flex items-start gap-3">
         <Initials name={p?.full_name} email={p?.email} size={44} />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-lg font-semibold">{p ? p.full_name || p.email || 'No name yet' : 'User'}</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="truncate text-lg font-semibold">{p ? p.full_name || p.email || 'No name yet' : 'User'}</h3>
+            {a?.deleted_at && <DeletedBadge />}
+          </div>
           <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-[#8b8b94]">
             {p?.email && p.full_name && <span className="truncate">{p.email}</span>}
             <button onClick={copy} className="inline-flex items-center gap-1 font-mono text-[11px] hover:text-white" title="Copy user id">
@@ -357,7 +383,11 @@ function Detail({
             </button>
             {copied && <span className="text-[#86efac]">Copied</span>}
           </p>
-          {ready && !p && !ready.error && <p className="mt-1 text-[11px] text-[#7b7b84]">No production account with this id (usual for staging users).</p>}
+          {a?.deleted_at ? (
+            <p className="mt-1 text-[11px] text-[#fca5a5]">Account deleted {dateTime.format(new Date(a.deleted_at))} · purge pending</p>
+          ) : (
+            ready && !p && !ready.error && <p className="mt-1 text-[11px] text-[#7b7b84]">No production account with this id (usual for staging users).</p>
+          )}
           {p && <p className="mt-1 text-[11px] text-[#7b7b84]">Joined {dateTime.format(new Date(p.created_at))}</p>}
         </div>
         <button onClick={onClose} aria-label="Close user" className="text-[#8b8b94] hover:text-white">

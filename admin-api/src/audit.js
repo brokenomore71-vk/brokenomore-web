@@ -57,3 +57,15 @@ export async function profilesById(ids) {
   }
   return new Map(data.map((p) => [p.id, p]));
 }
+
+/** Deletion timestamps for a set of user ids from analytics_deletion_queue (empty if table not yet created). */
+export async function deletedById(ids) {
+  const unique = [...new Set(ids.filter((id) => UUID.test(id ?? '')))];
+  if (!unique.length) return new Map();
+  const { data, error } = await supabase
+    .from('analytics_deletion_queue')
+    .select('user_id, deleted_at')
+    .in('user_id', unique);
+  if (error) return new Map();
+  return new Map(data.map((r) => [r.user_id, r.deleted_at]));
+}

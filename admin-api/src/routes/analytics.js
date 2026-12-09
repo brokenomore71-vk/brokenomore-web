@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { AnalyticsUnavailable } from '../bigquery.js';
-import { AuditUnavailable, profilesById, readAudit, UUID, writeAudit } from '../audit.js';
+import { AuditUnavailable, deletedById, profilesById, readAudit, UUID, writeAudit } from '../audit.js';
 import {
   getOverview,
   getHeatmap,
@@ -104,8 +104,16 @@ analyticsRouter.get('/users', (req, res) => {
     async () => {
       await writeAudit(req.admin, 'analytics_user_list', { env: q.env, details: { days: q.days, limit } });
       const result = await getActiveUsers(q.env, q.days, limit);
-      const profiles = await profilesById(result.users.map((u) => u.user_id));
-      return { ...result, users: result.users.map((u) => ({ ...u, profile: profiles.get(u.user_id) ?? null })) };
+      const ids = result.users.map((u) => u.user_id);
+      const [profiles, deleted] = await Promise.all([profilesById(ids), deletedById(ids)]);
+      return {
+        ...result,
+        users: result.users.map((u) => ({
+          ...u,
+          profile: profiles.get(u.user_id) ?? null,
+          deleted_at: deleted.get(u.user_id) ?? null,
+        })),
+      };
     },
     { cacheable: false }
   );
@@ -124,9 +132,13 @@ analyticsRouter.get('/users/:userId', (req, res) => {
     'user activity',
     async () => {
       await writeAudit(req.admin, 'analytics_user_view', { targetUserId: userId, env: q.env, details: { days: q.days } });
-      const [activity, profiles] = await Promise.all([getUserActivity(q.env, q.days, userId), profilesById([userId])]);
+      const [activity, profiles, deleted] = await Promise.all([
+        getUserActivity(q.env, q.days, userId),
+        profilesById([userId]),
+        deletedById([userId]),
+      ]);
       // admin-api reads the prod Supabase, so staging users usually have no profile here.
-      return { ...activity, profile: profiles.get(userId) ?? null };
+      return { ...activity, profile: profiles.get(userId) ?? null, deleted_at: deleted.get(userId) ?? null };
     },
     { cacheable: false }
   );
